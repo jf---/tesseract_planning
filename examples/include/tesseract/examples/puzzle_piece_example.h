@@ -26,6 +26,7 @@
 #define TESSERACT_EXAMPLES_PUZZLE_PIECE_EXAMPLE_H
 
 #include <tesseract/examples/example.h>
+#include <tesseract/examples/ifopt_qp_solver.h>
 
 namespace tesseract::examples
 {
@@ -40,7 +41,8 @@ public:
                      std::shared_ptr<tesseract::visualization::Visualization> plotter = nullptr,
                      bool ifopt = false,
                      bool debug = false,
-                     bool benchmark = false);
+                     bool benchmark = false,
+                     IfoptQPSolver qp_solver = IfoptQPSolver::kOSQP);
   ~PuzzlePieceExample() override = default;
   PuzzlePieceExample(const PuzzlePieceExample&) = default;
   PuzzlePieceExample& operator=(const PuzzlePieceExample&) = default;
@@ -53,6 +55,8 @@ private:
   bool ifopt_;
   bool debug_;
   bool benchmark_;
+  /** @brief The QP solver of the TrajOpt Ifopt pipeline; unused without ifopt */
+  IfoptQPSolver qp_solver_;
 };
 
 }  // namespace tesseract::examples

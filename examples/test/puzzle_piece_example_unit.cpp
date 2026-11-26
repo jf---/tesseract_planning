@@ -42,6 +42,39 @@ TEST(TesseractExamples, PuzzlePieceCppTrajOptIfoptExampleUnit)  // NOLINT
   EXPECT_TRUE(example.run());
 }
 
+#ifdef TRAJOPT_SQP_HAS_PIQP
+TEST(TesseractExamples, PuzzlePieceCppTrajOptIfoptPIQPExampleUnit)  // NOLINT
+{
+  auto locator = std::make_shared<GeneralResourceLocator>();
+  std::filesystem::path urdf_path =
+      locator->locateResource("package://tesseract/support/urdf/puzzle_piece_workcell.urdf")->getFilePath();
+  std::filesystem::path srdf_path =
+      locator->locateResource("package://tesseract/support/urdf/puzzle_piece_workcell.srdf")->getFilePath();
+  auto env = std::make_shared<Environment>();
+  if (!env->init(urdf_path, srdf_path, locator))
+    exit(1);
+
+  PuzzlePieceExample example(env, nullptr, true, false, false, IfoptQPSolver::kPIQP);
+  EXPECT_TRUE(example.run());
+}
+
+TEST(TesseractExamples, PuzzlePieceCppTrajOptIfoptPIQPActiveSetExampleUnit)  // NOLINT
+{
+  auto locator = std::make_shared<GeneralResourceLocator>();
+  std::filesystem::path urdf_path =
+      locator->locateResource("package://tesseract/support/urdf/puzzle_piece_workcell.urdf")->getFilePath();
+  std::filesystem::path srdf_path =
+      locator->locateResource("package://tesseract/support/urdf/puzzle_piece_workcell.srdf")->getFilePath();
+  auto env = std::make_shared<Environment>();
+  if (!env->init(urdf_path, srdf_path, locator))
+    exit(1);
+
+  PuzzlePieceExample example(env, nullptr, true, false, false, IfoptQPSolver::kPIQPActiveSet);
+  EXPECT_TRUE(example.run());
+}
+
+#endif
+
 int main(int argc, char** argv)
 {
   testing::InitGoogleTest(&argc, argv);

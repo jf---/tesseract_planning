@@ -29,11 +29,22 @@
 #include <tesseract/examples/puzzle_piece_auxillary_axes_example.h>
 
 #include <filesystem>
+#include <vector>
 #include <tesseract/common/logging.h>
 #include <tesseract/environment/environment.h>
 #include <tesseract/common/resource_locator.h>
 
 using namespace tesseract::examples;
+
+/** @brief The QP solvers the TrajOpt Ifopt examples are benchmarked with */
+static std::vector<IfoptQPSolver> ifoptQPSolvers()
+{
+#ifdef TRAJOPT_SQP_HAS_PIQP
+  return { IfoptQPSolver::kOSQP, IfoptQPSolver::kPIQP, IfoptQPSolver::kPIQPActiveSet };
+#else
+  return { IfoptQPSolver::kOSQP };
+#endif
+}
 using namespace tesseract::common;
 using namespace tesseract::environment;
 
@@ -149,10 +160,13 @@ int main(int /*argc*/, char** /*argv*/)
     if (!env->init(urdf_path, srdf_path, locator))
       exit(1);
 
-    PuzzlePieceExample example(env, nullptr, true, false, true);
-    if (!example.run())
+    for (const IfoptQPSolver qp_solver : ifoptQPSolvers())
     {
-      TESSERACT_LOG_ERROR("PuzzlePieceExample(Ifopt) failed");
+      PuzzlePieceExample example(env, nullptr, true, false, true, qp_solver);
+      if (!example.run())
+      {
+        TESSERACT_LOG_ERROR("PuzzlePieceExample(Ifopt, {}) failed", toString(qp_solver));
+      }
     }
   }
 
@@ -181,10 +195,13 @@ int main(int /*argc*/, char** /*argv*/)
     if (!env->init(urdf_path, srdf_path, locator))
       exit(1);
 
-    PuzzlePieceAuxillaryAxesExample example(env, nullptr, true, false, true);
-    if (!example.run())
+    for (const IfoptQPSolver qp_solver : ifoptQPSolvers())
     {
-      TESSERACT_LOG_ERROR("PuzzlePieceAuxillaryAxesExample(Ifopt) failed");
+      PuzzlePieceAuxillaryAxesExample example(env, nullptr, true, false, true, qp_solver);
+      if (!example.run())
+      {
+        TESSERACT_LOG_ERROR("PuzzlePieceAuxillaryAxesExample(Ifopt, {}) failed", toString(qp_solver));
+      }
     }
   }
 }

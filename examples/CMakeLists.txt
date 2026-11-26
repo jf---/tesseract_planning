@@ -8,6 +8,7 @@ list(APPEND SUPPORTED_COMPONENTS examples)
 add_library(
   examples
   src/example.cpp
+  src/ifopt_qp_solver.cpp
   src/basic_cartesian_example.cpp
   src/car_seat_example.cpp
   src/freespace_hybrid_example.cpp

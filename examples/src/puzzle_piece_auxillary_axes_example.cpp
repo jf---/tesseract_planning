@@ -149,8 +149,13 @@ PuzzlePieceAuxillaryAxesExample::PuzzlePieceAuxillaryAxesExample(
     std::shared_ptr<tesseract::visualization::Visualization> plotter,
     bool ifopt,
     bool debug,
-    bool benchmark)
-  : Example(std::move(env), std::move(plotter)), ifopt_(ifopt), debug_(debug), benchmark_(benchmark)
+    bool benchmark,
+    IfoptQPSolver qp_solver)
+  : Example(std::move(env), std::move(plotter))
+  , ifopt_(ifopt)
+  , debug_(debug)
+  , benchmark_(benchmark)
+  , qp_solver_(qp_solver)
 {
 }
 
@@ -244,7 +249,7 @@ bool PuzzlePieceAuxillaryAxesExample::run()
     trajopt_ifopt_composite_profile->collision_cost_config.collision_check_config.type =
         tesseract::collision::CollisionEvaluatorType::DISCRETE;
 
-    auto trajopt_ifopt_solver_profile = std::make_shared<TrajOptIfoptOSQPSolverProfile>();
+    auto trajopt_ifopt_solver_profile = createIfoptSolverProfile(qp_solver_);
     // trajopt_ifopt_solver_profile->convex_solver_settings.adaptive_rho = 0;
     trajopt_ifopt_solver_profile->opt_params.max_iter = 200;
     trajopt_ifopt_solver_profile->opt_params.min_approx_improve = 1e-3;
@@ -348,7 +353,8 @@ bool PuzzlePieceAuxillaryAxesExample::run()
       }
       if (ifopt_)
       {
-        TESSERACT_LOG_INFO("PuzzlePieceAuxillaryAxesExample(Ifopt), {}, {}, {}, {}",
+        TESSERACT_LOG_INFO("PuzzlePieceAuxillaryAxesExample(Ifopt, {}), {}, {}, {}, {}",
+                           toString(qp_solver_),
                            contact_manager.c_str(),
                            initial_planning_time,
                            accumulated_time / (cnt - 1),
