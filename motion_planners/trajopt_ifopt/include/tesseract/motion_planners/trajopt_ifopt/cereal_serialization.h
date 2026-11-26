@@ -165,6 +165,7 @@ void serialize(Archive& ar, TrajOptIfoptPIQPSolverProfile& obj)
 {
   ar(cereal::base_class<TrajOptIfoptSolverProfile>(&obj));
   ar(cereal::make_nvp("qp_settings", obj.qp_settings));
+  ar(cereal::make_nvp("active_set_prediction", obj.active_set_prediction));
 }
 #endif
 

@@ -425,6 +425,7 @@ TEST(TesseractPlanningTrajoptIfoptYAMLConversionsUnit, PIQPSolverProfileSerializ
   profile->qp_settings.max_iter = 42;
   profile->qp_settings.preconditioner_scale_cost = true;
   profile->opt_params.max_iter = 17;
+  profile->active_set_prediction = true;
 
   const std::string file_name = "trajopt_ifopt_piqp_solver_profile";
   tesseract::common::testSerializationDerivedClass<tesseract::common::Profile, TrajOptIfoptPIQPSolverProfile>(
@@ -455,6 +456,17 @@ TEST(TesseractPlanningTrajoptIfoptYAMLConversionsUnit, TrajOptIfoptPIQPSolverPro
 
     // Every setting differs from its default, so an undecoded field fails the comparison
     EXPECT_TRUE(profile == expected);
+  }
+
+  {  // Active-set prediction reaches the QP solver
+    YAML::Node n = YAML::Load("config:\n  active_set_prediction: true\n");
+    TrajOptIfoptPIQPSolverProfile profile(n["config"], plugin_factory);
+    EXPECT_TRUE(profile.active_set_prediction);
+    EXPECT_FALSE(profile == TrajOptIfoptPIQPSolverProfile());
+    auto solver = profile.create(false);
+    auto piqp = std::dynamic_pointer_cast<trajopt_sqp::PIQPSolver>(solver->qp_solver);
+    ASSERT_NE(piqp, nullptr);
+    EXPECT_TRUE(piqp->active_set_prediction);
   }
 
   {  // Unknown KKT solver name

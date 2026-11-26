@@ -60,6 +60,12 @@ public:
    */
   piqp::Settings<double> qp_settings;
 
+  /**
+   * @brief Solve each QP by active-set prediction first, falling back to PIQP
+   * @details See trajopt_sqp::PIQPSolver::active_set_prediction. Off by default.
+   */
+  bool active_set_prediction{ false };
+
   /** @throws std::runtime_error if qp_settings fails checkPIQPSettings() */
   std::unique_ptr<trajopt_sqp::TrustRegionSQPSolver> create(bool verbose = false) const override;
 

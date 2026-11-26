@@ -61,6 +61,9 @@ TrajOptIfoptPIQPSolverProfile::TrajOptIfoptPIQPSolverProfile(
       if (!YAML::convert<piqp::Settings<double>>::decode(n, qp_settings))
         throw std::runtime_error("Failed to decode 'settings'");
     }
+
+    if (YAML::Node n = config["active_set_prediction"])
+      active_set_prediction = n.as<bool>();
   }
   catch (const std::exception& e)
   {
@@ -77,6 +80,7 @@ std::unique_ptr<trajopt_sqp::TrustRegionSQPSolver> TrajOptIfoptPIQPSolverProfile
 
   auto qp_solver = std::make_shared<trajopt_sqp::PIQPSolver>();
   qp_solver->settings = qp_settings;
+  qp_solver->active_set_prediction = active_set_prediction;
   qp_solver->settings.verbose |= verbose;
 
   return createSolver(std::move(qp_solver), verbose);
@@ -84,7 +88,8 @@ std::unique_ptr<trajopt_sqp::TrustRegionSQPSolver> TrajOptIfoptPIQPSolverProfile
 
 bool TrajOptIfoptPIQPSolverProfile::operator==(const TrajOptIfoptPIQPSolverProfile& rhs) const
 {
-  return (opt_params == rhs.opt_params) && (qp_settings == rhs.qp_settings);
+  return (opt_params == rhs.opt_params) && (qp_settings == rhs.qp_settings) &&
+         (active_set_prediction == rhs.active_set_prediction);
 }
 
 bool TrajOptIfoptPIQPSolverProfile::operator!=(const TrajOptIfoptPIQPSolverProfile& rhs) const
