@@ -8,8 +8,8 @@
     version: 0.4.5
 - git:
     local-name: tesseract
-    uri: https://github.com/ros-industrial-consortium/tesseract.git
-    version: master
+    uri: https://github.com/jf---/tesseract.git
+    version: feat/spline-sparse-fit
 - git:
     local-name: trajopt
     uri: https://github.com/ros-industrial-consortium/trajopt_ros.git
