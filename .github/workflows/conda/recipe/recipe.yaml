@@ -52,6 +52,8 @@ requirements:
       - ompl
       - taskflow <4
       - libtoppra
+      - libpinocchio 4.0.*
+      - example-robot-data
       - if: unix
         then:
           - piqp 0.6.*
@@ -75,6 +77,8 @@ requirements:
       - xz
       - taskflow 
       - libtoppra
+      - libpinocchio 4.0.*
+      - example-robot-data
       - yaml-cpp
       - bullet-cpp
       - blas
