@@ -25,6 +25,9 @@
 #define TESSERACT_MOTION_PLANNERS_TRAJOPT_IFOPT_PLANNER_H
 
 #include <tesseract/motion_planners/planner.h>
+#include <tesseract/motion_planners/trajopt_ifopt/fwd.h>
+
+#include <memory>
 
 namespace tesseract::motion_planners
 {
@@ -47,6 +50,12 @@ public:
   void clear() override;
 
   std::unique_ptr<MotionPlanner> clone() const override;
+
+  /**
+   * @brief The solver profile the planner uses when a request names none
+   * @details PIQP when trajopt_sqp was built with it (TRAJOPT_SQP_HAS_PIQP), OSQP otherwise
+   */
+  static std::shared_ptr<const TrajOptIfoptSolverProfile> createDefaultSolverProfile();
 };
 
 }  // namespace tesseract::motion_planners
