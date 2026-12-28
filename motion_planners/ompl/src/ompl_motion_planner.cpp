@@ -740,19 +740,40 @@ long OMPLMotionPlanner::assignTrajectory(tesseract::command_language::CompositeI
                                          const tesseract::common::TrajArray& traj,
                                          const bool format_result_as_input)
 {
-  bool found{ false };
-  Eigen::Index row{ 0 };
-  auto& ci = output.getInstructions();
-  for (auto it = ci.begin() + start_index; it != ci.end(); ++it)
-  {
-    if (it->isMoveInstruction())
+  if (start_index < 0 || traj.rows() < 2)
+    return -1;
+
+  // A segment can span sibling composites. Keep its moves until both endpoints are located,
+  // then insert any extra states in the goal's own parent, before the goal.
+  std::vector<tesseract::command_language::MoveInstructionPoly*> pending;
+  const auto assign = [&](auto&& self, tesseract::command_language::CompositeInstruction& parent, long& index) -> bool {
+    auto& ci = parent.getInstructions();
+    for (; index < static_cast<long>(ci.size()); ++index)
     {
+      auto it = ci.begin() + index;
+      if (it->isCompositeInstruction())
+      {
+        long child_index{ 0 };
+        if (self(self, it->as<tesseract::command_language::CompositeInstruction>(), child_index))
+          return true;
+        continue;
+      }
+      if (!it->isMoveInstruction())
+        continue;
+
       auto& mi = it->as<tesseract::command_language::MoveInstructionPoly>();
-      if (mi.getUUID() == start_uuid)
-        found = true;
+      if (pending.empty() && mi.getUUID() != start_uuid)
+        continue;
 
       if (mi.getUUID() == end_uuid)
       {
+        if (pending.empty() || pending.size() >= static_cast<std::size_t>(traj.rows()))
+          return false;
+
+        Eigen::Index row{ 0 };
+        for (auto* move : pending)
+          assignSolution(*move, joint_ids, traj.row(row++), format_result_as_input);
+
         std::vector<tesseract::command_language::InstructionPoly> extra;
         for (; row < traj.rows() - 1; ++row)
         {
@@ -781,18 +802,16 @@ long OMPLMotionPlanner::assignTrajectory(tesseract::command_language::CompositeI
         if (!extra.empty())
           ci.insert(it, extra.begin(), extra.end());
 
-        start_index += static_cast<long>(extra.size());
-        break;
+        index += static_cast<long>(extra.size());
+        return true;
       }
 
-      if (found)
-        assignSolution(mi, joint_ids, traj.row(row++), format_result_as_input);
+      pending.push_back(&mi);
     }
+    return false;
+  };
 
-    ++start_index;
-  }
-
-  return start_index;
+  return assign(assign, output, start_index) ? start_index : -1;
 }
 
 PlannerResponse OMPLMotionPlanner::solve(const PlannerRequest& request) const
@@ -906,6 +925,13 @@ PlannerResponse OMPLMotionPlanner::solve(const PlannerRequest& request) const
                                    joint_ids,
                                    traj,
                                    request.format_result_as_input);
+    if (start_index < 0)
+    {
+      response.successful = false;
+      response.message = std::string(ERROR_FAILED_TO_FIND_VALID_SOLUTION) +
+                         "could not assign trajectory for segment " + std::to_string(segment);
+      return response;
+    }
 
     // Reset data for next segment
     start_instruction = end_instruction;

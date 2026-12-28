@@ -53,6 +53,16 @@ DescartesCollisionEdgeEvaluator<FloatType>::DescartesCollisionEdgeEvaluator(
   , allow_collision_(allow_collision)
   , debug_(debug)
 {
+  using Evaluator = tesseract::collision::CollisionEvaluatorType;
+  using Mode = tesseract::collision::CollisionCheckProgramType;
+  const auto type = collision_check_config_.type;
+  const auto mode = collision_check_config_.check_program_mode;
+  // There is only one edge. Even an LVS check can reduce to a single interval.
+  if ((type == Evaluator::CONTINUOUS || type == Evaluator::LVS_CONTINUOUS) && mode != Mode::ALL)
+    throw std::invalid_argument("Descartes requires ALL to check the complete edge sweep");
+  if (mode == Mode::INTERMEDIATE_ONLY)
+    throw std::invalid_argument("Descartes cannot guarantee intermediate samples on a two-state edge");
+
   collision_check_config_.contact_request.type = (allow_collision_) ? tesseract::collision::ContactTestType::CLOSEST :
                                                                       tesseract::collision::ContactTestType::FIRST;
 

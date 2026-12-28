@@ -26,6 +26,7 @@
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <tesseract/common/logging.h>
 #include <cassert>
+#include <cmath>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 #include <tesseract/motion_planners/simple/interpolation.h>
@@ -484,6 +485,18 @@ interpolateCartCartWaypoint(const KinematicGroupInstructionInfo& prev,
   return getInterpolatedInstructions(base.manip->getJointIds(), states, base.instruction);
 }
 
+// Endpoint orientations lose full turns. For joint interpolation, the sum of absolute
+// revolute and continuous joint travel bounds the tool rotation over each interval.
+static double jointRotationBound(const tesseract::kinematics::JointGroup& manip,
+                                 const Eigen::VectorXd& j1,
+                                 const Eigen::VectorXd& j2)
+{
+  double travel = 0;
+  for (Eigen::Index i : manip.getRedundancyCapableJointIndices())
+    travel += std::abs(j2[i] - j1[i]);
+  return travel;
+}
+
 std::vector<tesseract::command_language::MoveInstructionPoly>
 interpolateJointJointWaypoint(const KinematicGroupInstructionInfo& prev,
                               const KinematicGroupInstructionInfo& base,
@@ -502,6 +515,8 @@ interpolateJointJointWaypoint(const KinematicGroupInstructionInfo& prev,
 
   double trans_dist = (p2_world.translation() - p1_world.translation()).norm();
   double rot_dist = Eigen::Quaterniond(p1_world.linear()).angularDistance(Eigen::Quaterniond(p2_world.linear()));
+  if (base.instruction.isFreespace())
+    rot_dist = std::max(rot_dist, jointRotationBound(*base.manip, j1, j2));
   double joint_dist = (j2 - j1).norm();
 
   int trans_steps = int(trans_dist / translation_lvs_length) + 1;
@@ -797,6 +812,8 @@ interpolateJointJointWaypoint(const JointGroupInstructionInfo& prev,
 
   double trans_dist = (p2_world.translation() - p1_world.translation()).norm();
   double rot_dist = Eigen::Quaterniond(p1_world.linear()).angularDistance(Eigen::Quaterniond(p2_world.linear()));
+  if (base.instruction.isFreespace())
+    rot_dist = std::max(rot_dist, jointRotationBound(*base.manip, j1, j2));
   double joint_dist = (j2 - j1).norm();
 
   int trans_steps = int(trans_dist / translation_lvs_length) + 1;

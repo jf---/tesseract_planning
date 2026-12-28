@@ -250,22 +250,14 @@ TrajOptIfoptDefaultMoveProfile::create(const tesseract::command_language::MoveIn
     {
       if (joint_cost_config.enabled)
       {
-        // Override cost tolerances if the profile specifies that they should be overrided.
-        Eigen::VectorXd lower_tolerance = jwp.getLowerTolerance();
-        Eigen::VectorXd upper_tolerance = jwp.getUpperTolerance();
-        if (joint_cost_config.use_tolerance_override)
+        // Keep the original tolerances for the joint constraint below.
+        auto cost_wp = jwp;
+        if (joint_cost_config.use_tolerance_override && jwp.isToleranced())
         {
-          lower_tolerance = joint_cost_config.lower_tolerance;
-          upper_tolerance = joint_cost_config.upper_tolerance;
+          cost_wp.setLowerTolerance(joint_cost_config.lower_tolerance);
+          cost_wp.setUpperTolerance(joint_cost_config.upper_tolerance);
         }
-
-        // createJointPositionConstraint handles the tolerance when creating the constraint
-        if (jwp.isToleranced())
-        {
-          jwp.setLowerTolerance(lower_tolerance);
-          jwp.setUpperTolerance(upper_tolerance);
-        }
-        auto constraint = createJointPositionConstraint(jwp, var, joint_cost_config.coeff);
+        auto constraint = createJointPositionConstraint(cost_wp, var, joint_cost_config.coeff);
         info.term_infos.squared_costs.push_back(constraint);
       }
 

@@ -168,7 +168,7 @@ tesseract::common::Toolpath toToolpath(const tesseract::command_language::Compos
     for (const auto& sub_ci : ci)
     {
       if (!sub_ci.isCompositeInstruction())
-        break;
+        continue;
 
       toolpath.push_back(toPoses(
           sub_ci.as<tesseract::command_language::CompositeInstruction>(), composite_mi, env, state, *state_solver));
@@ -429,6 +429,13 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
     return traj_contacts;
   }
 
+  // Empty maps can also be placeholders for excluded sweeps. Only a manager call provides coverage.
+  bool checked = false;
+  const auto check_sweep = [&](tesseract::collision::ContactResultMap& result) {
+    tesseract::environment::checkTrajectorySegment(result, manager, link_transforms, link_transforms1, config.contact_request);
+    checked = true;
+  };
+
   if (config.type == tesseract::collision::CollisionEvaluatorType::LVS_CONTINUOUS)
   {
     assert(config.longest_valid_segment_length > 0);
@@ -480,8 +487,7 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
           state_solver.getLinkTransforms(link_transforms, joint_ids, subtraj.row(iSubStep));
           state_solver.getLinkTransforms(link_transforms1, joint_ids, subtraj.row(iSubStep + 1));
           sub_state_results.clear();
-          tesseract::environment::checkTrajectorySegment(
-              sub_state_results, manager, link_transforms, link_transforms1, config.contact_request);
+          check_sweep(sub_state_results);
           if (!sub_state_results.empty())
           {
             found = true;
@@ -541,8 +547,7 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
         state_solver.getLinkTransforms(link_transforms, joint_ids0, joint_positions0);
         state_solver.getLinkTransforms(link_transforms1, joint_ids1, joint_positions1);
 
-        tesseract::environment::checkTrajectorySegment(
-            state_results, manager, link_transforms, link_transforms1, config.contact_request);
+        check_sweep(state_results);
         if (!state_results.empty())
         {
           found = true;
@@ -598,8 +603,7 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
       state_solver.getLinkTransforms(link_transforms, joint_ids0, joint_positions0);
       state_solver.getLinkTransforms(link_transforms1, joint_ids1, joint_positions1);
 
-      tesseract::environment::checkTrajectorySegment(
-          state_results, manager, link_transforms, link_transforms1, config.contact_request);
+      check_sweep(state_results);
       if (!state_results.empty())
       {
         found = true;
@@ -621,6 +625,9 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
         break;
     }
   }
+
+  if (!checked)
+    throw NoCollisionCheckError("contactCheckProgram checked no sweeps. Use ALL for the complete sweep.");
 
   if (debug_logging && traj_contacts)
     std::cout << traj_contacts.trajectoryCollisionResultsTable().str();
@@ -717,7 +724,7 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
   if (mi.size() == 1)
   {
     if (config.check_program_mode != tesseract::collision::CollisionCheckProgramType::ALL)
-      return traj_contacts;
+      throw NoCollisionCheckError("contactCheckProgram checked no states. Use ALL for all states.");
 
     auto sub_segment_last_index = static_cast<int>(mi.size() - 1);
     state_results.clear();
@@ -747,6 +754,13 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
 
     return traj_contacts;
   }
+
+  // Empty maps can also be placeholders for excluded states. Only a manager call provides coverage.
+  bool checked = false;
+  const auto check_state = [&]() {
+    tesseract::environment::checkTrajectoryState(sub_state_results, manager, link_transforms, config.contact_request);
+    checked = true;
+  };
 
   if (config.type == tesseract::collision::CollisionEvaluatorType::LVS_DISCRETE)
   {
@@ -804,8 +818,7 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
         {
           state_solver.getLinkTransforms(link_transforms, joint_ids, subtraj.row(iSubStep));
           sub_state_results.clear();
-          tesseract::environment::checkTrajectoryState(
-              sub_state_results, manager, link_transforms, config.contact_request);
+          check_state();
           if (!sub_state_results.empty())
           {
             found = true;
@@ -846,8 +859,7 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
           {
             state_solver.getLinkTransforms(link_transforms, joint_ids, p0);
             sub_state_results.clear();
-            tesseract::environment::checkTrajectoryState(
-                sub_state_results, manager, link_transforms, config.contact_request);
+            check_state();
             if (!sub_state_results.empty())
             {
               found = true;
@@ -870,8 +882,7 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
           {
             state_solver.getLinkTransforms(link_transforms, joint_ids, p1);
             sub_state_results.clear();
-            tesseract::environment::checkTrajectoryState(
-                sub_state_results, manager, link_transforms, config.contact_request);
+            check_state();
             if (!sub_state_results.empty())
             {
               found = true;
@@ -905,8 +916,7 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
 
         state_solver.getLinkTransforms(link_transforms, joint_ids, p0);
         sub_state_results.clear();
-        tesseract::environment::checkTrajectoryState(
-            sub_state_results, manager, link_transforms, config.contact_request);
+        check_state();
         if (!sub_state_results.empty())
         {
           found = true;
@@ -935,8 +945,7 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
 
           state_solver.getLinkTransforms(link_transforms, joint_ids, p1);
           sub_state_results.clear();
-          tesseract::environment::checkTrajectoryState(
-              sub_state_results, manager, link_transforms, config.contact_request);
+          check_state();
           if (!sub_state_results.empty())
           {
             found = true;
@@ -985,7 +994,7 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
 
       state_solver.getLinkTransforms(link_transforms, joint_ids, p0);
       sub_state_results.clear();
-      tesseract::environment::checkTrajectoryState(sub_state_results, manager, link_transforms, config.contact_request);
+      check_state();
       if (!sub_state_results.empty())
       {
         found = true;
@@ -1005,6 +1014,9 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
         break;
     }
   }
+
+  if (!checked)
+    throw NoCollisionCheckError("contactCheckProgram checked no states. Use ALL for all states.");
 
   if (debug_logging && traj_contacts)
     std::cout << traj_contacts.trajectoryCollisionResultsTable().str();

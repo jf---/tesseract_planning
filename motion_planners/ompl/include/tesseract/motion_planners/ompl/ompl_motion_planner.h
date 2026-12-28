@@ -155,7 +155,7 @@ protected:
    * @param joint_ids The joint IDs
    * @param traj The provided trajectory
    * @param format_result_as_input Indicate if the result should be formated as input
-   * @return The start index for the next segment
+   * @return Root index containing the goal for the next segment, or -1 if assignment failed
    */
   static long assignTrajectory(tesseract::command_language::CompositeInstruction& output,
                                boost::uuids::uuid start_uuid,

@@ -107,6 +107,75 @@ const static std::vector<double> start_state = { -0.5, 0.5, 0.0, -1.3348, 0.0, 1
 const static std::vector<double> end_state = { 0.5, 0.5, 0.0, -1.3348, 0.0, 1.4959, 0.0 };
 static const std::string OMPL_DEFAULT_NAMESPACE = "OMPLMotionPlannerTask";
 
+namespace
+{
+struct TrajectoryAccess : OMPLMotionPlanner
+{
+  using OMPLMotionPlanner::assignTrajectory;
+};
+}  // namespace
+
+TEST(OMPLTrajectory, PreservesDetourAndEndpoints)  // NOLINT
+{
+  const std::vector<tesseract::common::JointId> ids{ "j1", "j2" };
+  const MoveInstruction start(JointWaypoint(ids, { -1, 0 }), MoveInstructionType::FREESPACE);
+  const MoveInstruction goal(JointWaypoint(ids, { 1, 0 }), MoveInstructionType::FREESPACE);
+  CompositeInstruction leg("LEG");
+  leg.setDescription("around obstacle");
+  leg.getUserData()["pass"] = 4;
+  leg.push_back(start);
+  leg.push_back(goal);
+  tesseract::common::TrajArray path(3, 2);
+  path << -1, 0, 0, 1, 1, 0;
+
+  for (bool nested : { false, true })
+  {
+    SCOPED_TRACE(nested);
+    CompositeInstruction output;
+    if (nested)
+      output.push_back(leg);
+    else
+      output = leg;
+
+    const long next = TrajectoryAccess::assignTrajectory(output, start.getUUID(), goal.getUUID(), 0, ids, path, false);
+    ASSERT_EQ(next, nested ? 0 : 2);
+    if (nested)
+    {
+      ASSERT_EQ(output.size(), 1U);
+      ASSERT_TRUE(output.front().isCompositeInstruction());
+    }
+    const auto& result = nested ? output.front().as<CompositeInstruction>() : output;
+    EXPECT_EQ(result.getUUID(), leg.getUUID());
+    EXPECT_EQ(result.getProfile(), leg.getProfile());
+    EXPECT_EQ(result.getDescription(), leg.getDescription());
+    EXPECT_EQ(std::get<int>(result.getUserData().at("pass")), 4);
+    ASSERT_EQ(result.size(), 3U);
+    EXPECT_EQ(result.front().getUUID(), start.getUUID());
+    EXPECT_EQ(result[1].getParentUUID(), goal.getUUID());
+    EXPECT_EQ(result.back().getUUID(), goal.getUUID());
+    for (Eigen::Index i = 0; i < path.rows(); ++i)
+    {
+      const auto& wp = result[static_cast<std::size_t>(i)].as<MoveInstructionPoly>().getWaypoint();
+      EXPECT_TRUE(wp.isStateWaypoint());
+      EXPECT_EQ(getJointIds(wp), ids);
+      EXPECT_EQ(getJointPosition(wp), path.row(i).transpose());
+    }
+  }
+}
+
+TEST(OMPLTrajectory, RejectsMissingEndpoint)  // NOLINT
+{
+  const std::vector<tesseract::common::JointId> ids{ "j1" };
+  const MoveInstruction start(JointWaypoint(ids, { 0 }), MoveInstructionType::FREESPACE);
+  CompositeInstruction output;
+  output.push_back(start);
+  const tesseract::common::TrajArray path = tesseract::common::TrajArray::Zero(2, 1);
+  EXPECT_EQ(TrajectoryAccess::assignTrajectory(output, start.getUUID(), {}, 0, ids, path, false), -1);
+  EXPECT_EQ(TrajectoryAccess::assignTrajectory(output, {}, start.getUUID(), 0, ids, path, false), -1);
+  ASSERT_EQ(output.size(), 1U);
+  EXPECT_TRUE(output.front().as<MoveInstructionPoly>().getWaypoint().isJointWaypoint());
+}
+
 static void addBox(tesseract::environment::Environment& env)
 {
   Link link_1("box_attached");

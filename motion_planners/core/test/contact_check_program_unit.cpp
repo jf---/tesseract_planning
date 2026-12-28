@@ -18,6 +18,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_POP
 #include <tesseract/command_language/state_waypoint.h>
 #include <tesseract/command_language/poly/move_instruction_poly.h>
 #include <tesseract/environment/environment.h>
+#include <tesseract/environment/utils.h>
 #include <tesseract/environment/commands/add_link_command.h>
 #include <tesseract/geometry/impl/sphere.h>
 #include <tesseract/kinematics/joint_group.h>
@@ -97,6 +98,76 @@ CcTypeCounts checkCcTypeInvariants(const std::vector<ContactResultMap>& contacts
   return counts;
 }
 }  // namespace
+
+TEST(ContactCheckBoxbot, EmptyActiveSetMatchesExplicitAll)  // NOLINT
+{
+  using Mode = CollisionCheckProgramType;
+  using Type = ContinuousCollisionType;
+  const auto locator = std::make_shared<tesseract::common::GeneralResourceLocator>();
+  const std::filesystem::path urdf(
+      locator->locateResource("package://tesseract/support/urdf/boxbot.urdf")->getFilePath());
+  const std::filesystem::path srdf(
+      locator->locateResource("package://tesseract/support/urdf/boxbot.srdf")->getFilePath());
+  Environment env;
+  ASSERT_TRUE(env.init(urdf, srdf, locator));
+  const auto solver = env.getStateSolver();
+  ASSERT_NE(solver, nullptr);
+  const std::vector<tesseract::common::JointId> ids{ "boxbot_x_joint", "boxbot_y_joint" };
+  // Both unit boxes overlap throughout two equal subsegments.
+  tesseract::common::TrajArray traj(2, 2);
+  traj << 0.25, 0.0, 0.75, 0.0;
+  CompositeInstruction program;
+  for (int i = 0; i < 2; ++i)
+  {
+    const Eigen::VectorXd q = traj.row(i).transpose();
+    program.push_back(MoveInstructionPoly(MoveInstruction(StateWaypoint(ids, q), MoveInstructionType::FREESPACE)));
+  }
+
+  const auto check = [&](auto& manager, CollisionEvaluatorType type) {
+    CollisionCheckConfig config;
+    config.type = type;
+    config.exit_condition = CollisionCheckExitType::ALL;
+    config.longest_valid_segment_length = 0.25;
+    for (const auto mode : { Mode::END_ONLY, Mode::START_ONLY, Mode::ALL })
+    {
+      SCOPED_TRACE(static_cast<int>(mode));
+      config.check_program_mode = mode;
+      const auto compare = [&](const auto& run) {
+        std::vector<ContactResultMap> expected, actual;
+        manager.setActiveCollisionObjects(manager.getCollisionObjects());
+        ASSERT_TRUE(run(expected));
+        manager.setActiveCollisionObjects({});
+        ASSERT_TRUE(run(actual));
+        EXPECT_EQ(actual, expected);
+        ASSERT_FALSE(actual.empty());
+        ASSERT_FALSE(actual.front().empty());
+        if (mode == Mode::ALL)
+        {
+          EXPECT_GT(checkCcTypeInvariants(actual).between, 0);
+          return;
+        }
+        ASSERT_EQ(actual.size(), 1U);
+        for (const auto& pair : actual.front())
+          for (const auto& r : pair.second)
+            for (std::size_t j = 0; j < 2; ++j)
+            {
+              EXPECT_EQ(r.cc_time[j], mode == Mode::END_ONLY ? 1.0 : 0.0);
+              EXPECT_EQ(r.cc_type[j], mode == Mode::END_ONLY ? Type::CCType_Time1 : Type::CCType_Time0);
+            }
+      };
+      compare([&](auto& out) { return checkTrajectory(out, manager, *solver, ids, traj, config); });
+      compare([&](auto& out) {
+        return tesseract::motion_planners::contactCheckProgram(out, manager, *solver, program, config);
+      });
+    }
+  };
+  const auto discrete = env.getDiscreteContactManager();
+  const auto continuous = env.getContinuousContactManager();
+  ASSERT_NE(discrete, nullptr);
+  ASSERT_NE(continuous, nullptr);
+  check(*discrete, CollisionEvaluatorType::LVS_DISCRETE);
+  check(*continuous, CollisionEvaluatorType::LVS_CONTINUOUS);
+}
 
 class ContactCheckProgramTest : public testing::Test
 {

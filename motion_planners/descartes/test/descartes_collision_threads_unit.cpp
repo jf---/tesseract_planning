@@ -196,6 +196,34 @@ TEST_P(DescartesCollisionThreadsTest, EdgeEvaluatorSharedAcrossThreads)  // NOLI
   });
 }
 
+TEST_P(DescartesCollisionThreadsTest, RejectUncoveredEdge)  // NOLINT
+{
+  using Mode = tesseract::collision::CollisionCheckProgramType;
+  tesseract::collision::CollisionCheckConfig config;
+  config.type = GetParam();
+  config.longest_valid_segment_length = LONGEST_VALID_SEGMENT_LENGTH;
+
+  // An edge with two states may have no interior samples. Sweeps require all intervals.
+  const bool continuous = config.type == CollisionEvaluatorType::CONTINUOUS ||
+                          config.type == CollisionEvaluatorType::LVS_CONTINUOUS;
+  for (const Mode mode : { Mode::START_ONLY, Mode::END_ONLY, Mode::INTERMEDIATE_ONLY, Mode::ALL_EXCEPT_START,
+                           Mode::ALL_EXCEPT_END, Mode::ALL })
+  {
+    config.check_program_mode = mode;
+    const auto make_evaluator = [&]() {
+      return DescartesCollisionEdgeEvaluatorD(*env, manip, tesseract::collision::ContactManagerConfig(), config);
+    };
+    if ((continuous && mode != Mode::ALL) || mode == Mode::INTERMEDIATE_ONLY)
+    {
+      EXPECT_THROW(make_evaluator(), std::invalid_argument);
+    }
+    else
+    {
+      EXPECT_NO_THROW(make_evaluator());
+    }
+  }
+}
+
 INSTANTIATE_TEST_SUITE_P(CollisionTypes,
                          DescartesCollisionThreadsTest,
                          testing::Values(CollisionEvaluatorType::DISCRETE,

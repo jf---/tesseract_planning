@@ -26,6 +26,7 @@
 
 #include <tesseract/common/macros.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
+#include <stdexcept>
 #include <vector>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
@@ -38,6 +39,13 @@ TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 namespace tesseract::motion_planners
 {
+/** @brief The requested exclusions left no state or sweep to check. */
+class NoCollisionCheckError : public std::runtime_error
+{
+public:
+  using std::runtime_error::runtime_error;
+};
+
 /**
  * @brief Extract toolpath from a instruction
  * @param instruction The instruction to extract toolpath
@@ -89,6 +97,8 @@ bool formatProgram(tesseract::command_language::CompositeInstruction& composite_
  * @param state_solver The environment state solver
  * @param program The program to check for contacts
  * @param config CollisionCheckConfig used to specify collision check settings
+ * @throws NoCollisionCheckError if exclusions leave no collision checks. For continuous
+ *         evaluators the exclusions trim entire casts. Use ALL for the complete sweep.
  * @return ContactTrajectoryResults containing contact step/substep locations and joint values.
  */
 tesseract::collision::ContactTrajectoryResults
@@ -105,6 +115,8 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
  * @param state_solver The environment state solver
  * @param program The program to check for contacts
  * @param config CollisionCheckConfig used to specify collision check settings
+ * @throws NoCollisionCheckError if exclusions leave no collision checks. For continuous
+ *         evaluators the exclusions trim entire casts. Use ALL for the complete sweep.
  * @return ContactTrajectoryResults containing contact step/substep locations and joint values.
  */
 tesseract::collision::ContactTrajectoryResults
