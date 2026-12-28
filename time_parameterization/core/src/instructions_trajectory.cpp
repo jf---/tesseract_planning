@@ -27,6 +27,7 @@
 #include <tesseract/command_language/poly/state_waypoint_poly.h>
 #include <tesseract/command_language/composite_instruction.h>
 #include <tesseract/command_language/utils.h>
+#include <cmath>
 
 using namespace tesseract::command_language;
 
@@ -144,14 +145,16 @@ bool InstructionsTrajectory::empty() const { return trajectory_.empty(); }
 
 bool InstructionsTrajectory::isTimeStrictlyIncreasing() const
 {
-  if (size() < 2)
+  if (empty())
     return true;
 
   double t1 = getTimeFromStart(0);
-  for (Eigen::Index i = 1; i < size() - 1; ++i)
+  if (!std::isfinite(t1))
+    return false;
+  for (Eigen::Index i = 1; i < size(); ++i)
   {
     double t2 = getTimeFromStart(i);
-    if (t1 >= t2)
+    if (!std::isfinite(t2) || !(t1 < t2))
       return false;
 
     t1 = t2;

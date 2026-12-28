@@ -37,6 +37,7 @@
 #include <tesseract/common/macros.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <gtest/gtest.h>
+#include <limits>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 #include <tesseract/common/resource_locator.h>
@@ -113,6 +114,33 @@ TEST(TimeParameterizationCoreUnit, instructionsTrajectoryTests)  // NOLINT
     EXPECT_TRUE(
         tesseract::common::almostEqualRelativeAndAbs(std::as_const(traj).getTimeFromStart(i), wp.getTime(), epsilon));
   }
+}
+
+TEST(TimeParameterizationCoreUnit, isTimeStrictlyIncreasingChecksEveryWaypoint)  // NOLINT
+{
+  CompositeInstruction program = createStraightTrajectory();
+  auto flattened = program.flatten(moveFilter);
+  InstructionsTrajectory traj(flattened);
+  EXPECT_TRUE(traj.isTimeStrictlyIncreasing());
+
+  const Eigen::Index last = traj.size() - 1;
+  const double previous = traj.getTimeFromStart(last - 1);
+  const double inf = std::numeric_limits<double>::infinity();
+  for (double time : { previous, previous - 0.5, inf })
+  {
+    traj.setData(last, traj.getVelocity(last), traj.getAcceleration(last), time);
+    EXPECT_FALSE(traj.isTimeStrictlyIncreasing());
+  }
+
+  InstructionsTrajectory pair({ flattened[0], flattened[1] });
+  EXPECT_TRUE(pair.isTimeStrictlyIncreasing());
+  pair.setData(1, pair.getVelocity(1), pair.getAcceleration(1), 0.0);
+  EXPECT_FALSE(pair.isTimeStrictlyIncreasing());
+  pair.setData(1, pair.getVelocity(1), pair.getAcceleration(1), 1.0);
+  pair.setData(0, pair.getVelocity(0), pair.getAcceleration(0), -inf);
+  EXPECT_FALSE(pair.isTimeStrictlyIncreasing());
+  pair.setData(0, pair.getVelocity(0), pair.getAcceleration(0), std::numeric_limits<double>::quiet_NaN());
+  EXPECT_FALSE(pair.isTimeStrictlyIncreasing());
 }
 
 int main(int argc, char** argv)
