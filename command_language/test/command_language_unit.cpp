@@ -236,6 +236,91 @@ TEST(TesseractCommandLanguageUnit, MoveInstructionTests)  // NOLINT
   test_suite::runMoveInstructionTest<MoveInstruction>();
 }
 
+TEST(TesseractCommandLanguageUnit, MoveProfileOverrideArchives)  // NOLINT
+{
+  using tesseract::common::Serialization;
+  CompositeInstruction program;
+  StateWaypoint wp({ "wrist", "slide" }, { 0.4, 0.2 });
+  program.push_back(MoveInstruction(wp, MoveInstructionType::FREESPACE, "P", "COARSE"));
+  MoveInstruction move(wp, MoveInstructionType::FREESPACE, "P", "COARSE");
+  move.setProfileOverrides({ { "SIMPLE", "GOAL" } });
+  move.setPathProfileOverrides({ { "SIMPLE", "FINE" } });
+  program.push_back(move);
+
+  const auto check = [&](const CompositeInstruction& loaded) {
+    ASSERT_EQ(loaded.size(), 2U);
+    EXPECT_EQ(loaded[0].as<MoveInstructionPoly>().getPathProfile("SIMPLE"), "COARSE");
+    const auto& second = loaded[1].as<MoveInstructionPoly>();
+    EXPECT_EQ(second.getProfile("SIMPLE"), "GOAL");
+    EXPECT_EQ(second.getPathProfile("SIMPLE"), "FINE");
+    EXPECT_EQ(second.getPathProfile(), "COARSE");
+    EXPECT_EQ(loaded, program);
+  };
+  check(Serialization::fromArchiveStringXML<CompositeInstruction>(Serialization::toArchiveStringXML(program)));
+  check(Serialization::fromArchiveBinaryData<CompositeInstruction>(Serialization::toArchiveBinaryData(program)));
+}
+
+namespace
+{
+// Keep the original unversioned record independent of the current MoveInstruction writer.
+struct LegacyMove
+{
+  const MoveInstruction& move;
+
+  template <class Archive>
+  void save(Archive& ar) const
+  {
+    ar(cereal::base_class<MoveInstructionInterface>(&move));
+    ar(cereal::make_nvp("uuid", move.getUUID()));
+    ar(cereal::make_nvp("parent_uuid", move.getParentUUID()));
+    ar(cereal::make_nvp("move_type", move.getMoveType()));
+    ar(cereal::make_nvp("description", move.getDescription()));
+    ar(cereal::make_nvp("profile", move.getProfile()));
+    ar(cereal::make_nvp("path_profile", move.getPathProfile()));
+    ar(cereal::make_nvp("profile_overrides", move.getProfileOverrides()));
+    ar(cereal::make_nvp("waypoint", move.getWaypoint()));
+    ar(cereal::make_nvp("manipulator_info", move.getManipulatorInfo()));
+  }
+};
+}  // namespace
+
+TEST(TesseractCommandLanguageUnit, LegacyMoveArchives)  // NOLINT
+{
+  using tesseract::common::Serialization;
+  MoveInstruction move(StateWaypoint({ "wrist" }, { 0.4 }), MoveInstructionType::LINEAR, "P", "COARSE");
+  move.setProfileOverrides({ { "path_profile_overrides", "ordinary" }, { "", "empty namespace" } });
+  const LegacyMove legacy{ move };
+  const auto xml = Serialization::toArchiveStringXML(legacy);
+  const auto binary = Serialization::toArchiveBinaryData(legacy);
+  EXPECT_EQ(Serialization::toArchiveStringXML(move), xml);
+  EXPECT_EQ(Serialization::toArchiveBinaryData(move), binary);
+  EXPECT_EQ(Serialization::fromArchiveStringXML<MoveInstruction>(xml), move);
+  EXPECT_EQ(Serialization::fromArchiveBinaryData<MoveInstruction>(binary), move);
+}
+
+TEST(TesseractCommandLanguageUnit, InterleavedPathProfileOverrides)  // NOLINT
+{
+  using S = tesseract::common::Serialization;
+  MoveInstruction move{ StateWaypoint({ "j" }, { 1.0 }), MoveInstructionType::LINEAR, "goal", "path" };
+  move.setProfileOverrides({ { "task", "end" } });
+  const auto ordinary = move;
+  move.setPathProfileOverrides({ { "task", "along" }, { "", "other" } });
+  EXPECT_EQ(S::fromArchiveBinaryData<MoveInstruction>(S::toArchiveBinaryData(move)), move);
+  EXPECT_EQ(S::fromArchiveStringXML<MoveInstruction>(S::toArchiveStringXML(move)), move);
+
+  CompositeInstruction program;
+  program.push_back(InstructionPoly(move));
+  program.push_back(InstructionPoly(ordinary));
+  program.push_back(InstructionPoly(move));
+  EXPECT_EQ(S::fromArchiveBinaryData<CompositeInstruction>(S::toArchiveBinaryData(program)), program);
+  EXPECT_EQ(S::fromArchiveStringXML<CompositeInstruction>(S::toArchiveStringXML(program)), program);
+
+  std::istringstream input(S::toArchiveStringXML(ordinary));
+  cereal::XMLInputArchive archive(input);
+  archive(cereal::make_nvp("archive_type", move));
+  EXPECT_EQ(move, ordinary);
+}
+
 TEST(TesseractCommandLanguageUnit, InstructionPolyTests)  // NOLINT
 {
   {  // Null waypoint and serialization

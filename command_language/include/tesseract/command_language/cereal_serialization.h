@@ -25,6 +25,7 @@
 #include <cereal/types/memory.hpp>
 #include <cereal/types/unordered_map.hpp>
 #include <cereal/types/polymorphic.hpp>
+#include <utility>
 
 namespace tesseract::command_language
 {
@@ -138,6 +139,37 @@ void serialize(Archive& ar, StateWaypoint& obj)
   ar(cereal::make_nvp("time", obj.time_));
 }
 
+namespace detail
+{
+// Only used on the wire. An older reader must recognize the waypoint type before it can read the move.
+struct WaypointWithPathOverrides final : WaypointInterface
+{
+  WaypointPoly waypoint;
+  ProfileOverrides overrides;
+
+  void setName(const std::string& name) override { waypoint.setName(name); }
+  const std::string& getName() const override { return waypoint.getName(); }
+  void print(const std::string& prefix) const override { waypoint.print(prefix); }
+  std::unique_ptr<WaypointInterface> clone() const override
+  {
+    return std::make_unique<WaypointWithPathOverrides>(*this);
+  }
+  bool equals(const WaypointInterface& other) const override
+  {
+    const auto* rhs = dynamic_cast<const WaypointWithPathOverrides*>(&other);
+    return rhs != nullptr && waypoint == rhs->waypoint && overrides == rhs->overrides;
+  }
+};
+
+template <class Archive>
+void serialize(Archive& ar, WaypointWithPathOverrides& obj)
+{
+  ar(cereal::base_class<WaypointInterface>(&obj));
+  ar(cereal::make_nvp("waypoint", obj.waypoint));
+  ar(cereal::make_nvp("path_profile_overrides", obj.overrides));
+}
+}  // namespace detail
+
 template <class Archive>
 void serialize(Archive& ar, MoveInstruction& obj)
 {
@@ -149,7 +181,33 @@ void serialize(Archive& ar, MoveInstruction& obj)
   ar(cereal::make_nvp("profile", obj.profile_));
   ar(cereal::make_nvp("path_profile", obj.path_profile_));
   ar(cereal::make_nvp("profile_overrides", obj.profile_overrides_));
-  ar(cereal::make_nvp("waypoint", obj.waypoint_));
+  using Extended = detail::WaypointWithPathOverrides;
+  if constexpr (Archive::is_loading::value)
+  {
+    WaypointPoly wire;
+    ar(cereal::make_nvp("waypoint", wire));
+    if (wire.getType() == typeid(Extended))
+    {
+      auto& data = wire.as<Extended>();
+      obj.waypoint_ = std::move(data.waypoint);
+      obj.path_profile_overrides_ = std::move(data.overrides);
+    }
+    else
+    {
+      obj.waypoint_ = std::move(wire);
+      obj.path_profile_overrides_.clear();
+    }
+  }
+  else if (obj.path_profile_overrides_.empty())
+    ar(cereal::make_nvp("waypoint", obj.waypoint_));
+  else
+  {
+    WaypointPoly wire{ Extended{} };
+    auto& data = wire.as<Extended>();
+    data.waypoint = obj.waypoint_;
+    data.overrides = obj.path_profile_overrides_;
+    ar(cereal::make_nvp("waypoint", wire));
+  }
   ar(cereal::make_nvp("manipulator_info", obj.manipulator_info_));
 }
 

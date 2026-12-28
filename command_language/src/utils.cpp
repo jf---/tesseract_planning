@@ -24,7 +24,11 @@
 #include <tesseract/common/macros.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <algorithm>
+#include <cmath>
 #include <fstream>
+#include <optional>
+#include <set>
+#include <stdexcept>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 #include <tesseract/common/kinematic_limits.h>
@@ -39,9 +43,6 @@ TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 namespace tesseract::command_language
 {
-static const locateFilterFn toJointTrajectoryInstructionFilter =
-    [](const InstructionPoly& i, const CompositeInstruction& /*composite*/) { return i.isMoveInstruction(); };
-
 tesseract::common::JointTrajectory toJointTrajectory(const InstructionPoly& instruction)
 {
   using namespace tesseract::command_language;
@@ -54,35 +55,62 @@ tesseract::common::JointTrajectory toJointTrajectory(const InstructionPoly& inst
   throw std::runtime_error("toJointTrajectory: Unsupported Instruction Type!");
 }
 
-tesseract::common::JointTrajectory toJointTrajectory(const CompositeInstruction& composite_instructions)
+namespace
 {
-  tesseract::common::JointTrajectory trajectory;
-  std::vector<std::reference_wrapper<const InstructionPoly>> flattened_program =
-      composite_instructions.flatten(toJointTrajectoryInstructionFilter);
-  trajectory.reserve(flattened_program.size());
-  trajectory.uuid = composite_instructions.getUUID();
-  trajectory.description = composite_instructions.getDescription();
+// A scope starts with its first state, even when that state lives in a descendant.
+// Only a zero start can establish a new origin during trajectory conversion.
+struct ProgramClock
+{
+  ProgramClock* parent;
+  std::optional<double> origin;
+  std::optional<double> previous;
 
-  double last_time = 0;
-  double current_time = 0;
-  double total_time = 0;
-  for (auto& i : flattened_program)
+  double start(double local, double elapsed)
   {
-    if (i.get().isMoveInstruction())
+    if (!origin)
     {
-      const auto& pi = i.get().as<MoveInstructionPoly>();
+      const double inherited = parent == nullptr ? 0.0 : parent->start(local, elapsed);
+      origin = local == 0.0 ? elapsed : inherited;
+    }
+    return *origin;
+  }
+};
+
+// Return the origin of the final state's clock so its enclosing program can
+// distinguish addition roundoff from a backwards step on one inherited clock.
+std::optional<double> appendJointTrajectory(const CompositeInstruction& program,
+                                            tesseract::common::JointTrajectory& trajectory,
+                                            ProgramClock& clock,
+                                            bool normalize_resets)
+{
+  std::optional<double> last_origin;
+  bool resumed = false;
+  for (const auto& instruction : program)
+  {
+    if (instruction.isCompositeInstruction())
+    {
+      const auto before = trajectory.size();
+      ProgramClock child{ &clock, {}, {} };
+      const auto origin =
+          appendJointTrajectory(instruction.as<CompositeInstruction>(), trajectory, child, normalize_resets);
+      if (trajectory.size() != before)
+      {
+        last_origin = origin;
+        resumed = true;
+      }
+    }
+    else if (instruction.isMoveInstruction())
+    {
+      const auto& pi = instruction.as<MoveInstructionPoly>();
+      const double elapsed = trajectory.empty() ? 0.0 : trajectory.back().time;
       if (pi.getWaypoint().isJointWaypoint())
       {
         const auto& jwp = pi.getWaypoint().as<JointWaypointPoly>();
         tesseract::common::JointState joint_state;
         joint_state.joint_ids = jwp.getJointIds();
         joint_state.position = jwp.getPosition();
-
-        double dt = 1;
-        current_time = current_time + dt;
-        total_time += dt;
-        joint_state.time = total_time;
-        last_time = current_time;
+        last_origin.reset();
+        joint_state.time = elapsed + 1.0;
         trajectory.push_back(joint_state);
       }
       else if (pi.getWaypoint().isStateWaypoint())
@@ -94,35 +122,66 @@ tesseract::common::JointTrajectory toJointTrajectory(const CompositeInstruction&
         joint_state.position = swp.getPosition();
         joint_state.velocity = swp.getVelocity();
         joint_state.acceleration = swp.getAcceleration();
-        joint_state.time = swp.getTime();
 
-        // It is possible for sub composites to start back from zero, this accounts for it
-        current_time = joint_state.time;
-        if (current_time < last_time)
-          last_time = 0;
+        const double time = swp.getTime();
+        const double origin = clock.start(time, elapsed);
+        joint_state.time = origin + time;
+        if (time < 0.0 || !std::isfinite(joint_state.time))
+          throw std::runtime_error("toJointTrajectory: Invalid waypoint time");
 
-        double dt = current_time - last_time;
-        total_time += dt;
-        joint_state.time = total_time;
-        last_time = current_time;
+        if (joint_state.time < elapsed || (clock.previous && time < *clock.previous))
+        {
+          const auto& previous = trajectory.back();
+          const bool restart = resumed && last_origin && *last_origin > origin && elapsed > *last_origin;
+          const bool repeat = !resumed && clock.previous && time == *clock.previous;
+          if ((restart || repeat) && (!clock.previous || time >= *clock.previous) &&
+              std::nextafter(joint_state.time, elapsed) == elapsed && previous.joint_ids == joint_state.joint_ids &&
+              previous.position.size() == joint_state.position.size() && previous.position == joint_state.position)
+          {
+            joint_state.time = elapsed;
+          }
+          else if (normalize_resets)
+          {
+            // The explicit mutator also accepts unmarked local segments in a flat list.
+            clock.origin = elapsed;
+            joint_state.time = elapsed + time;
+            if (!std::isfinite(joint_state.time))
+              throw std::runtime_error("makeTimeMonotonicallyIncreasing: Elapsed time overflow");
+          }
+          else
+            throw std::runtime_error("toJointTrajectory: Waypoint time moved backwards");
+        }
+        clock.previous = time;
+        last_origin = clock.origin;
         trajectory.push_back(joint_state);
       }
       else if (pi.getWaypoint().isCartesianWaypoint())
       {
         const auto& cwp = pi.getWaypoint().as<CartesianWaypointPoly>();
-        if (cwp.hasSeed())
-        {
-          tesseract::common::JointState joint_state = cwp.getSeed();
-          double dt = 1;
-          current_time = current_time + dt;
-          total_time += dt;
-          joint_state.time = total_time;
-          last_time = current_time;
-          trajectory.push_back(joint_state);
-        }
+        if (!cwp.hasSeed())
+          continue;
+        tesseract::common::JointState joint_state = cwp.getSeed();
+        last_origin.reset();
+        joint_state.time = elapsed + 1.0;
+        trajectory.push_back(joint_state);
       }
+      else
+        continue;
+      resumed = false;
     }
   }
+  return last_origin;
+}
+}  // namespace
+
+tesseract::common::JointTrajectory toJointTrajectory(const CompositeInstruction& composite_instructions)
+{
+  tesseract::common::JointTrajectory trajectory;
+  trajectory.reserve(static_cast<std::size_t>(composite_instructions.getMoveInstructionCount()));
+  trajectory.uuid = composite_instructions.getUUID();
+  trajectory.description = composite_instructions.getDescription();
+  ProgramClock clock{ nullptr, {}, {} };
+  appendJointTrajectory(composite_instructions, trajectory, clock, false);
   return trajectory;
 }
 
@@ -196,6 +255,8 @@ Eigen::VectorXd getJointPosition(const std::vector<tesseract::common::JointId>& 
     throw std::runtime_error("Unsupported waypoint type.");
   }
 
+  if (jv.size() != static_cast<Eigen::Index>(current_ids.size()))
+    throw std::runtime_error("Joint position count does not match joint IDs");
   if (current_ids.size() != joint_ids.size())
     throw std::runtime_error("Joint ID sizes do not match!");
 
@@ -383,55 +444,75 @@ bool clampToJointLimits(WaypointPoly& wp,
 
 bool toDelimitedFile(const CompositeInstruction& composite_instructions, const std::string& file_path, char separator)
 {
-  static const Eigen::IOFormat eigen_format(
-      Eigen::StreamPrecision, Eigen::DontAlignCols, "", std::string(&separator, 1));
-  std::ofstream myfile;
-  myfile.open(file_path);
+  const auto moves = composite_instructions.flatten(moveFilter);
+  if (moves.empty())
+    throw std::runtime_error("toDelimitedFile: no move instructions");
 
-  std::vector<std::reference_wrapper<const InstructionPoly>> mi = composite_instructions.flatten(&moveFilter);
+  const auto& joint_ids = getJointIds(moves.front().get().as<MoveInstructionPoly>().getWaypoint());
+  if (joint_ids.empty())
+    throw std::runtime_error("toDelimitedFile: no joint columns");
 
-  // Write Joint names as header
-  const std::vector<tesseract::common::JointId> joint_ids =
-      getJointIds(mi.front().get().as<MoveInstructionPoly>().getWaypoint());
+  std::set<std::string> names;
+  for (const auto& id : joint_ids)
+  {
+    const auto& name = id.name();
+    if (name.find(separator) != std::string::npos || name.find_first_of("\r\n") != std::string::npos)
+      throw std::runtime_error("toDelimitedFile: joint name contains a delimiter or line break");
+    if (!name.empty() && !names.insert(name).second)
+      throw std::runtime_error("toDelimitedFile: duplicate joint name");
+  }
+  if (!names.empty() && names.size() != joint_ids.size())
+    throw std::runtime_error("toDelimitedFile: partially named joint columns");
+
+  // Check every row before opening the file or indexing a reordered position vector.
+  for (const auto& move : moves)
+  {
+    const auto& waypoint = move.get().as<MoveInstructionPoly>().getWaypoint();
+    const auto& ids = getJointIds(waypoint);
+    const auto& position = getJointPosition(waypoint);
+    if (!position.allFinite())
+      throw std::runtime_error("toDelimitedFile: nonfinite joint position");
+    if (position.size() != static_cast<Eigen::Index>(joint_ids.size()))
+      throw std::runtime_error("toDelimitedFile: position count does not match header");
+    if (!std::is_permutation(joint_ids.begin(), joint_ids.end(), ids.begin(), ids.end()))
+      throw std::runtime_error("toDelimitedFile: joint names do not match header");
+  }
+
+  std::ofstream myfile(file_path);
+  if (!myfile)
+    return false;
 
   for (std::size_t i = 0; i < joint_ids.size() - 1; ++i)
     myfile << joint_ids[i].name() << separator;
 
   myfile << joint_ids.back().name() << "\n";
 
-  // Write Positions
-  for (const auto& i : mi)
+  const Eigen::IOFormat eigen_format(Eigen::StreamPrecision, Eigen::DontAlignCols, "", std::string(1, separator));
+  for (const auto& move : moves)
   {
-    const Eigen::VectorXd& p = getJointPosition(i.get().as<MoveInstructionPoly>().getWaypoint());
-    myfile << p.format(eigen_format) << "\n";
+    const auto& waypoint = move.get().as<MoveInstructionPoly>().getWaypoint();
+    myfile << getJointPosition(joint_ids, waypoint).format(eigen_format) << "\n";
   }
 
   myfile.close();
-  return true;
+  return myfile.good();
 }
 
 void makeTimeMonotonicallyIncreasing(CompositeInstruction& composite_instructions)
 {
   const std::vector<std::reference_wrapper<InstructionPoly>> instructions = composite_instructions.flatten(moveFilter);
-  double total_time{ 0 };
-  double segment_time{ 0 };
+  std::vector<StateWaypointPoly*> states;
+  states.reserve(instructions.size());
   for (const auto& instruction : instructions)
-  {
-    auto& mvi = instruction.get().as<MoveInstructionPoly>();
-    auto& swp = mvi.getWaypoint().as<StateWaypointPoly>();
-    if (swp.getTime() < segment_time)
-    {
-      segment_time = swp.getTime();
-      total_time += segment_time;
-      swp.setTime(total_time);
-    }
-    else
-    {
-      total_time += (swp.getTime() - segment_time);
-      segment_time = swp.getTime();
-      swp.setTime(total_time);
-    }
-  }
+    states.push_back(&instruction.get().as<MoveInstructionPoly>().getWaypoint().as<StateWaypointPoly>());
+
+  // Validate the entire sequence before changing any caller-owned time.
+  tesseract::common::JointTrajectory trajectory;
+  trajectory.reserve(states.size());
+  ProgramClock clock{ nullptr, {}, {} };
+  appendJointTrajectory(composite_instructions, trajectory, clock, true);
+  for (std::size_t i = 0; i < states.size(); ++i)
+    states[i]->setTime(trajectory.at(i).time);
 }
 
 }  // namespace tesseract::command_language

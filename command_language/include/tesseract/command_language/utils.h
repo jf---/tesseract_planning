@@ -43,7 +43,7 @@ class CompositeInstruction;
 
 /**
  * @brief Convert instruction to a joint trajectory
- * @details This searches for both move instructions. If it contains a Cartesian waypoint it is skipped.
+ * @details See the composite overload for timing and Cartesian seed handling.
  * @param instruction The instruction to convert
  * @return A joint trajectory
  */
@@ -51,8 +51,11 @@ tesseract::common::JointTrajectory toJointTrajectory(const InstructionPoly& inst
 
 /**
  * @brief Convert composite instruction to a joint trajectory
- * @details This searches for both move and plan instruction to support converting both input and results to planning
- * requests. If it contains a Cartesian waypoint it is skipped.
+ * @details A child starting at zero uses elapsed time at entry as its origin. Other children inherit the enclosing
+ * clock. After a child, its parent resumes its own clock. Joint waypoints and seeded Cartesian waypoints advance
+ * one synthetic second. Cartesian waypoints without a seed are omitted.
+ * @throws std::runtime_error for a negative, nonfinite or backwards state time. An identical pose resuming a parent
+ * clock can absorb one representable step of roundoff from adding a restarted child's duration.
  * @param composite_instructions The composite instruction to convert
  * @return A joint trajectory
  */
@@ -222,11 +225,13 @@ bool clampToJointLimits(WaypointPoly&,
                         const Eigen::Ref<const Eigen::VectorXd>&) = delete;
 
 /**
- * @brief Convert a CompositeInstruction to delimited formate file by extracting all MoveInstructions
+ * @brief Write move positions in the first move's joint order. All-empty names retain positional order.
+ * @throws std::runtime_error before opening the file if moves or joint data are missing, names are
+ * ambiguous or inconsistent, or position counts differ from the header.
  * @param composite_instructions The CompositeInstruction to extract data from
  * @param file_path The location to save the file
  * @param separator The separator to use
- * @return true if successful
+ * @return true on success, false on file open, write or close failure
  */
 bool toDelimitedFile(const CompositeInstruction& composite_instructions,
                      const std::string& file_path,
@@ -245,7 +250,9 @@ bool validateSeedStructure(const CompositeInstruction& composite_instructions,
                            const CompositeInstruction& composite_seed);
 
 /**
- * @brief This will make time monotonically increasing throughout the whole program
+ * @brief Normalize nested state times in place, preserving each enclosing clock.
+ * @details A backwards local time starts a new segment in this explicit normalization operation.
+ * All move waypoints must be states. Validate them before updating any times.
  * @param composite_instructions The composite instruction to modify
  */
 void makeTimeMonotonicallyIncreasing(CompositeInstruction& composite_instructions);

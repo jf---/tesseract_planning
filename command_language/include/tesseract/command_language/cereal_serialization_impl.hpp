@@ -9,6 +9,8 @@
 CEREAL_REGISTER_TYPE(tesseract::command_language::CartesianWaypointPoly)
 CEREAL_REGISTER_TYPE(tesseract::command_language::JointWaypointPoly)
 CEREAL_REGISTER_TYPE(tesseract::command_language::StateWaypointPoly)
+CEREAL_REGISTER_TYPE_WITH_NAME(tesseract::command_language::detail::WaypointWithPathOverrides,
+                               "tesseract::command_language::WaypointWithPathOverrides")
 CEREAL_REGISTER_TYPE(tesseract::command_language::MoveInstructionPoly)
 CEREAL_REGISTER_TYPE(tesseract::command_language::CartesianWaypoint)
 CEREAL_REGISTER_TYPE(tesseract::command_language::JointWaypoint)
@@ -28,6 +30,8 @@ CEREAL_REGISTER_POLYMORPHIC_RELATION(tesseract::command_language::WaypointInterf
                                      tesseract::command_language::JointWaypointPoly)
 CEREAL_REGISTER_POLYMORPHIC_RELATION(tesseract::command_language::WaypointInterface,
                                      tesseract::command_language::StateWaypointPoly)
+CEREAL_REGISTER_POLYMORPHIC_RELATION(tesseract::command_language::WaypointInterface,
+                                     tesseract::command_language::detail::WaypointWithPathOverrides)
 CEREAL_REGISTER_POLYMORPHIC_RELATION(tesseract::command_language::InstructionInterface,
                                      tesseract::command_language::MoveInstructionPoly)
 CEREAL_REGISTER_POLYMORPHIC_RELATION(tesseract::command_language::CartesianWaypointInterface,

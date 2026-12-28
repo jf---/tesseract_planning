@@ -24,7 +24,12 @@
 #include <tesseract/common/macros.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <gtest/gtest.h>
+#include <cmath>
 #include <fstream>
+#include <initializer_list>
+#include <limits>
+#include <sstream>
+#include <stdexcept>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 #include <tesseract/command_language/utils.h>
@@ -168,6 +173,161 @@ TEST(TesseractCommandLanguageUtilsUnit, toJointTrajectoryTests)  // NOLINT
 
   InstructionPoly error_poly{ MoveInstructionPoly(MoveInstruction()) };
   EXPECT_ANY_THROW(toJointTrajectory(error_poly));  // NOLINT
+}
+
+static MoveInstruction timedMove(double time, double position = 0.0, const char* joint = "j1")
+{
+  StateWaypoint wp({ joint }, { position });
+  wp.setTime(time);
+  return MoveInstruction(wp, MoveInstructionType::FREESPACE);
+}
+
+static void expectTimes(const CompositeInstruction& program, const std::vector<double>& expected)
+{
+  const auto trajectory = toJointTrajectory(program);
+  ASSERT_EQ(trajectory.size(), expected.size());
+  for (std::size_t i = 0; i < expected.size(); ++i)
+    EXPECT_EQ(trajectory[i].time, expected[i]) << i;
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, parentClockAfterLocalOrInheritedChild)  // NOLINT
+{
+  for (double start : { 0.0, 0.004 })
+  {
+    CompositeInstruction parent, child;
+    parent.push_back(timedMove(0.0));
+    parent.push_back(timedMove(0.004, 1));
+    child.push_back(timedMove(start, 1));
+    child.push_back(timedMove(start + 0.004, 2));
+    parent.push_back(child);
+    parent.push_back(timedMove(0.012, 3));
+    expectTimes(parent, { 0.0, 0.004, 0.004, 0.008, 0.012 });
+  }
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, siblingAndNestedClocks)  // NOLINT
+{
+  CompositeInstruction first;
+  first.push_back(timedMove(0.0));
+  first.push_back(timedMove(0.004));
+  for (double start : { 0.0, 0.004 })
+  {
+    CompositeInstruction program, nested;
+    CompositeInstruction second = first;
+    nested.push_back(timedMove(start));
+    nested.push_back(timedMove(start + 0.004));
+    second.push_back(nested);
+    second.push_back(timedMove(0.012));
+    program.push_back(timedMove(0.0));
+    program.push_back(first);
+    program.push_back(second);
+    program.push_back(timedMove(0.020));
+    expectTimes(program, { 0.0, 0.0, 0.004, 0.004, 0.008, 0.008, 0.012, 0.016, 0.020 });
+  }
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, onlyRoundOneStepOnSamePoseParentResume)  // NOLINT
+{
+  CompositeInstruction parent, child;
+  parent.push_back(timedMove(0.1));
+  child.push_back(timedMove(0.0));
+  child.push_back(timedMove(0.2, 1));
+  parent.push_back(child);
+  parent.push_back(timedMove(0.3, 1));
+  expectTimes(parent, { 0.1, 0.1, 0.1 + 0.2, 0.1 + 0.2 });
+
+  parent.back() = timedMove(0.3, std::nextafter(1.0, 2.0));
+  EXPECT_THROW(toJointTrajectory(parent), std::runtime_error);
+  parent.back() = timedMove(0.3, 1, "j2");
+  EXPECT_THROW(toJointTrajectory(parent), std::runtime_error);
+  parent.back() = timedMove(std::nextafter(0.3, 0.0), 1);
+  EXPECT_THROW(toJointTrajectory(parent), std::runtime_error);
+
+  CompositeInstruction flat;
+  flat.push_back(timedMove(0.1 + 0.2));
+  flat.push_back(timedMove(0.3));
+  EXPECT_THROW(toJointTrajectory(flat), std::runtime_error);
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, childMayStartWithAnotherComposite)  // NOLINT
+{
+  CompositeInstruction parent, nested, child;
+  parent.push_back(timedMove(2));
+  nested.push_back(timedMove(0));
+  nested.push_back(timedMove(1));
+  child.push_back(nested);
+  child.push_back(timedMove(2));
+  parent.push_back(child);
+  parent.push_back(timedMove(5));
+  const std::vector<double> expected{ 2, 2, 3, 4, 5 };
+  expectTimes(parent, expected);
+  makeTimeMonotonicallyIncreasing(parent);
+  expectTimes(parent, expected);
+  makeTimeMonotonicallyIncreasing(parent);
+  expectTimes(parent, expected);
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, normalizedChildDoesNotExtendParentDeadline)  // NOLINT
+{
+  CompositeInstruction parent, child;
+  parent.push_back(timedMove(2));
+  child.push_back(timedMove(0));
+  child.push_back(timedMove(1));
+  parent.push_back(child);
+  parent.push_back(timedMove(4));
+  makeTimeMonotonicallyIncreasing(parent);
+  expectTimes(parent, { 2, 2, 3, 4 });
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, inheritedChildCannotRoundAwayAReversal)  // NOLINT
+{
+  CompositeInstruction parent, child;
+  parent.push_back(timedMove(0.1));
+  child.push_back(timedMove(0.1));
+  child.push_back(timedMove(0.1 + 0.2));
+  parent.push_back(child);
+  parent.push_back(timedMove(0.3));
+  EXPECT_THROW(toJointTrajectory(parent), std::runtime_error);
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, parentMayRepeatCorrectedBoundary)  // NOLINT
+{
+  CompositeInstruction parent, child;
+  parent.push_back(timedMove(0.1));
+  child.push_back(timedMove(0.0));
+  child.push_back(timedMove(0.2));
+  parent.push_back(child);
+  parent.push_back(timedMove(0.3));
+  parent.push_back(timedMove(0.3));
+  const double end = 0.1 + 0.2;
+  expectTimes(parent, { 0.1, 0.1, end, end, end });
+  parent.push_back(timedMove(std::nextafter(0.3, 0.0)));
+  EXPECT_THROW(toJointTrajectory(parent), std::runtime_error);
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, rejectInvalidWaypointTimes)  // NOLINT
+{
+  for (double time : { -1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN() })
+  {
+    CompositeInstruction program;
+    program.push_back(timedMove(time));
+    EXPECT_THROW(toJointTrajectory(program), std::runtime_error);
+  }
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, geometricAndSyntheticTimes)  // NOLINT
+{
+  CompositeInstruction program;
+  program.push_back(timedMove(0.0));
+  program.push_back(timedMove(0.0, 1));
+  expectTimes(program, { 0.0, 0.0 });
+
+  program.push_back(MoveInstruction(JointWaypoint({ "j1" }, { 2.0 }), MoveInstructionType::FREESPACE));
+  CartesianWaypoint wp(Eigen::Isometry3d::Identity());
+  program.push_back(MoveInstruction(wp, MoveInstructionType::LINEAR));
+  wp.setSeed(tesseract::common::JointState({ "j1" }, Eigen::VectorXd::Ones(1)));
+  program.push_back(MoveInstruction(wp, MoveInstructionType::LINEAR));
+  expectTimes(program, { 0.0, 0.0, 1.0, 2.0 });
 }
 
 TEST(TesseractCommandLanguageUtilsUnit, getJointPositionTests)  // NOLINT
@@ -631,6 +791,23 @@ TEST(TesseractCommandLanguageUtilsUnit, clampToJointLimits)  // NOLINT
   }
 }
 
+TEST(TesseractCommandLanguageUtilsUnit, exportUsesHeaderOrderAndReportsFailure)  // NOLINT
+{
+  CompositeInstruction program;
+  const StateWaypoint first{ { "wrist", "slide" }, { 0.4, 0.2 } };
+  const StateWaypoint second{ { "slide", "wrist" }, { 0.3, 0.5 } };
+  program.push_back(MoveInstruction(first, MoveInstructionType::FREESPACE));
+  program.push_back(MoveInstruction(second, MoveInstructionType::FREESPACE));
+
+  const std::string path = "named_coordinates.csv";
+  ASSERT_TRUE(toDelimitedFile(program, path));
+  std::ifstream file(path);
+  std::stringstream buffer;
+  buffer << file.rdbuf();
+  EXPECT_EQ(buffer.str(), "wrist,slide\n0.4,0.2\n0.5,0.3\n");
+  EXPECT_FALSE(toDelimitedFile(program, path + "/out.csv"));
+}
+
 TEST(TesseractCommandLanguageUtilsUnit, toDelimitedFile)  // NOLINT
 {
   CompositeInstruction composite;
@@ -664,6 +841,74 @@ TEST(TesseractCommandLanguageUtilsUnit, toDelimitedFile)  // NOLINT
   std::string check = "1,2,3\n5,5,5\n10,10,10\n15,15,15\n";
   std::cout << buffer.str() << "\n";
   EXPECT_EQ(check, buffer.str());
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, toDelimitedFileRejectsInvalidRowsBeforeOpening)  // NOLINT
+{
+  const std::string path = tesseract::common::getTempPath() + "invalid_rows.csv";
+  const auto reject = [&](const char* reason, std::initializer_list<WaypointPoly> rows) {
+    SCOPED_TRACE(reason);
+    CompositeInstruction program;
+    for (const auto& row : rows)
+      program.push_back(MoveInstruction(row, MoveInstructionType::FREESPACE));
+
+    ASSERT_TRUE(std::ofstream(path) << "keep\n");
+    EXPECT_THROW(toDelimitedFile(program, path), std::runtime_error);
+    std::ifstream file(path);
+    std::stringstream contents;
+    contents << file.rdbuf();
+    EXPECT_EQ(contents.str(), "keep\n");
+  };
+
+  const JointWaypoint valid{ { "a", "b" }, { 1, 2 } };
+  const JointWaypoint duplicate{ { "a", "a" }, { 3, 4 } };
+  reject("duplicate header", { duplicate });
+  reject("duplicate row", { valid, duplicate });
+  reject("unknown joint", { valid, JointWaypoint{ { "a", "c" }, { 3, 4 } } });
+  reject("nonfinite joint position",
+         { valid, JointWaypoint{ { "a", "b" }, { 1, std::numeric_limits<double>::quiet_NaN() } } });
+  reject("short row", { valid, JointWaypoint{ { "a" }, { 3 } } });
+  reject("missing seed", { valid, CartesianWaypoint{ Eigen::Isometry3d::Identity() } });
+  reject("partial header", { JointWaypoint{ { "a", "" }, { 1, 2 } } });
+  reject("embedded delimiter", { JointWaypoint{ { "a,b" }, { 1 } } });
+  reject("partial row", { JointWaypoint{ { "", "" }, { 1, 2 } }, JointWaypoint{ { "", "b" }, { 3, 4 } } });
+
+  JointWaypoint malformed{ { "b", "a" }, { 4, 3 } };
+  malformed.setPosition(Eigen::VectorXd::Ones(1));
+  reject("short first position vector", { malformed });
+  reject("short reordered vector", { valid, malformed });
+  malformed.setPosition(Eigen::VectorXd::Ones(3));
+  reject("long reordered vector", { valid, malformed });
+  malformed.setPosition(Eigen::VectorXd());
+  reject("missing positions", { valid, malformed });
+  JointWaypoint missing_ids;
+  missing_ids.setPosition(Eigen::VectorXd::Ones(2));
+  reject("missing row IDs", { valid, missing_ids });
+  reject("missing header IDs", { missing_ids });
+  reject("empty waypoint", { JointWaypoint{} });
+  reject("no moves", {});
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, toDelimitedFileOrdersColumnsAndPreservesUnnamedPositions)  // NOLINT
+{
+  const std::string path = tesseract::common::getTempPath() + "ordered_rows.csv";
+  CompositeInstruction program;
+  const auto check = [&](char separator, const std::string& expected) {
+    ASSERT_TRUE(toDelimitedFile(program, path, separator));
+    std::ifstream file(path);
+    std::stringstream contents;
+    contents << file.rdbuf();
+    EXPECT_EQ(contents.str(), expected);
+  };
+  program.push_back(MoveInstruction(JointWaypoint{ { "a", "b" }, { 1, 2 } }, MoveInstructionType::FREESPACE));
+  program.push_back(MoveInstruction(StateWaypoint{ { "b", "a" }, { 4, 3 } }, MoveInstructionType::FREESPACE));
+  check(',', "a,b\n1,2\n3,4\n");
+  check(';', "a;b\n1;2\n3;4\n");
+  EXPECT_FALSE(toDelimitedFile(program, tesseract::common::getTempPath()));
+
+  program.clear();
+  program.push_back(MoveInstruction(JointWaypoint{ { "", "" }, { 5, 6 } }, MoveInstructionType::FREESPACE));
+  check(',', ",\n5,6\n");
 }
 
 TEST(TesseractCommandLanguageUtilsUnit, makeTimeContinuous)  // NOLINT
