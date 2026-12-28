@@ -554,9 +554,10 @@ Path::Path(const std::list<Eigen::VectorXd>& path, double max_deviation)
                                                                  0.5 * (*path_iterator2 + *path_iterator3),
                                                                  max_deviation);
       Eigen::VectorXd end_config = blend_segment->getConfig(0.0);
-      if ((end_config - start_config).norm() > 0.000001)
-        add_segment(std::make_unique<LinearPathSegment>(start_config, end_config));
       const double blend_length = blend_segment->getLength();
+      const double min_line_length = blend_length == 0.0 ? 0.0 : EPS;
+      if ((end_config - start_config).norm() > min_line_length)
+        add_segment(std::make_unique<LinearPathSegment>(start_config, end_config));
       start_config = blend_segment->getConfig(blend_length);
       // A blend whose arithmetic overflows can have a finite length and ends that are not finite. Every other segment
       // end is a waypoint or a blend end

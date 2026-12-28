@@ -169,6 +169,51 @@ TEST(ContactCheckBoxbot, EmptyActiveSetMatchesExplicitAll)  // NOLINT
   check(*continuous, CollisionEvaluatorType::LVS_CONTINUOUS);
 }
 
+TEST(ContactCheckBoxbot, PermutedGoalColumns)  // NOLINT
+{
+  using tesseract::motion_planners::contactCheckProgram;
+  const auto locator = std::make_shared<tesseract::common::GeneralResourceLocator>();
+  const std::filesystem::path urdf(
+      locator->locateResource("package://tesseract/support/urdf/boxbot.urdf")->getFilePath());
+  const std::filesystem::path srdf(
+      locator->locateResource("package://tesseract/support/urdf/boxbot.srdf")->getFilePath());
+  Environment env;
+  ASSERT_TRUE(env.init(urdf, srdf, locator));
+  const auto solver = env.getStateSolver();
+  const auto discrete = env.getDiscreteContactManager();
+  const auto continuous = env.getContinuousContactManager();
+  ASSERT_NE(solver, nullptr);
+  ASSERT_NE(discrete, nullptr);
+  ASSERT_NE(continuous, nullptr);
+
+  const std::vector<tesseract::common::JointId> xy{ "boxbot_x_joint", "boxbot_y_joint" };
+  const auto make_program = [&](const StateWaypoint& goal) {
+    CompositeInstruction program;
+    program.push_back(
+        MoveInstructionPoly(MoveInstruction(StateWaypoint(xy, { 1.5, 0.0 }), MoveInstructionType::FREESPACE)));
+    program.push_back(MoveInstructionPoly(MoveInstruction(goal, MoveInstructionType::FREESPACE)));
+    return program;
+  };
+  // Both ends are clear. The fourth 0.25 step reaches (0.9, 0.8), where the unit boxes overlap.
+  const auto ordered = make_program(StateWaypoint(xy, { 0.0, 2.0 }));
+  const auto permuted = make_program(StateWaypoint({ xy[1], xy[0] }, { 2.0, 0.0 }));
+  const auto clear = make_program(StateWaypoint(xy, { 2.0, 0.0 }));
+
+  const auto check = [&](auto& manager, CollisionEvaluatorType type, double lvs) {
+    SCOPED_TRACE(static_cast<int>(type));
+    SCOPED_TRACE(lvs);
+    const CollisionCheckConfig config({}, type, lvs, CollisionCheckProgramType::ALL, CollisionCheckExitType::ALL);
+    std::vector<ContactResultMap> expected, actual;
+    ASSERT_TRUE(contactCheckProgram(expected, manager, *solver, ordered, config));
+    EXPECT_TRUE(contactCheckProgram(actual, manager, *solver, permuted, config));
+    EXPECT_EQ(actual, expected);
+    EXPECT_FALSE(contactCheckProgram(actual, manager, *solver, clear, config));
+  };
+  check(*discrete, CollisionEvaluatorType::LVS_DISCRETE, 0.25);
+  check(*continuous, CollisionEvaluatorType::LVS_CONTINUOUS, 0.25);
+  check(*continuous, CollisionEvaluatorType::LVS_CONTINUOUS, 2.5);  // One unsplit sweep.
+}
+
 class ContactCheckProgramTest : public testing::Test
 {
 public:

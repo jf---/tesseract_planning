@@ -290,6 +290,82 @@ TEST(TesseractCommandLanguageUtilsUnit, inheritedChildCannotRoundAwayAReversal) 
   EXPECT_THROW(toJointTrajectory(parent), std::runtime_error);
 }
 
+TEST(TesseractCommandLanguageUtilsUnit, inheritedClockChecksRawTimeAcrossScopes)  // NOLINT
+{
+  const auto program = [](double before, double inside, double after, bool nested_start = false) {
+    CompositeInstruction root, child, nested;
+    root.push_back(timedMove(2));
+    auto& start = nested_start ? nested : child;
+    start.push_back(timedMove(0));
+    start.push_back(timedMove(before));
+    nested.push_back(timedMove(inside));
+    child.push_back(nested);
+    child.push_back(timedMove(after));
+    root.push_back(child);
+    return root;
+  };
+
+  const double earlier = std::nextafter(1.0, 0.0);
+  ASSERT_EQ(2.0 + earlier, 3.0);
+  auto reversal = program(1, earlier, 2);
+  EXPECT_THROW(toJointTrajectory(reversal), std::runtime_error);
+  EXPECT_THROW(toJointTrajectory(program(0.5, 1, earlier)), std::runtime_error);
+  EXPECT_THROW(toJointTrajectory(program(0.5, 1, earlier, true)), std::runtime_error);
+  makeTimeMonotonicallyIncreasing(reversal);
+  expectTimes(reversal, { 2, 2, 3, 4, 4 });
+
+  expectTimes(program(1, 1, 1), { 2, 2, 3, 3, 3 });
+  expectTimes(program(0.5, 1, 1, true), { 2, 2, 2.5, 3, 3 });
+  expectTimes(program(1, 0, 2), { 2, 2, 3, 3, 4 });
+  expectTimes(program(1.0 - earlier, 0, 1), { 2, 2, 2, 2, 3 });
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, inheritedSiblingIsNotAParentRepeat)  // NOLINT
+{
+  const double end = std::nextafter(1.0, 2.0);
+  CompositeInstruction parent, local, sibling;
+  parent.push_back(timedMove(1));
+  local.push_back(timedMove(0));
+  local.push_back(timedMove(end - 1.0));
+  parent.push_back(local);
+  sibling.push_back(timedMove(1));
+  parent.push_back(sibling);
+  EXPECT_THROW(toJointTrajectory(parent), std::runtime_error);
+  parent.back() = timedMove(1);
+  expectTimes(parent, { 1, 1, end, end });
+}
+
+TEST(TesseractCommandLanguageUtilsUnit, parentResumeComparesExactPoseByJointId)  // NOLINT
+{
+  const auto program = [](StateWaypoint end, StateWaypoint resume) {
+    CompositeInstruction parent, child;
+    end.setTime(0.1);
+    parent.push_back(MoveInstruction(end, MoveInstructionType::FREESPACE));
+    end.setTime(0);
+    child.push_back(MoveInstruction(end, MoveInstructionType::FREESPACE));
+    end.setTime(0.2);
+    child.push_back(MoveInstruction(end, MoveInstructionType::FREESPACE));
+    parent.push_back(child);
+    resume.setTime(0.3);
+    parent.push_back(MoveInstruction(resume, MoveInstructionType::FREESPACE));
+    return parent;
+  };
+
+  const StateWaypoint ab{ { "a", "b" }, { 1, 2 } };
+  const StateWaypoint duplicate{ { "a", "a" }, { 1, 1 } };
+  const StateWaypoint unnamed{ { "a", "" }, { 1, 2 } };
+  EXPECT_THROW(toJointTrajectory(program(duplicate, duplicate)), std::runtime_error);
+  EXPECT_THROW(toJointTrajectory(program(unnamed, unnamed)), std::runtime_error);
+  EXPECT_THROW(toJointTrajectory(program(ab, { { "b", "c" }, { 2, 1 } })), std::runtime_error);
+  EXPECT_THROW(toJointTrajectory(program(ab, { { "b", "a" }, { 2, std::nextafter(1.0, 2.0) } })), std::runtime_error);
+
+  auto reordered = program(ab, { { "b", "a" }, { 2, 1 } });
+  const std::vector<double> expected{ 0.1, 0.1, 0.1 + 0.2, 0.1 + 0.2 };
+  expectTimes(reordered, expected);
+  makeTimeMonotonicallyIncreasing(reordered);
+  expectTimes(reordered, expected);
+}
+
 TEST(TesseractCommandLanguageUtilsUnit, parentMayRepeatCorrectedBoundary)  // NOLINT
 {
   CompositeInstruction parent, child;
@@ -871,6 +947,7 @@ TEST(TesseractCommandLanguageUtilsUnit, toDelimitedFileRejectsInvalidRowsBeforeO
   reject("missing seed", { valid, CartesianWaypoint{ Eigen::Isometry3d::Identity() } });
   reject("partial header", { JointWaypoint{ { "a", "" }, { 1, 2 } } });
   reject("embedded delimiter", { JointWaypoint{ { "a,b" }, { 1 } } });
+  reject("quoted name", { JointWaypoint{ { "a", "\"a\"" }, { 1, 2 } } });
   reject("partial row", { JointWaypoint{ { "", "" }, { 1, 2 } }, JointWaypoint{ { "", "b" }, { 3, 4 } } });
 
   JointWaypoint malformed{ { "b", "a" }, { 4, 3 } };

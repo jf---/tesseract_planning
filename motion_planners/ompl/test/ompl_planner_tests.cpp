@@ -86,6 +86,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_POP
 #include <tesseract/command_language/cartesian_waypoint.h>
 #include <tesseract/command_language/joint_waypoint.h>
 #include <tesseract/command_language/move_instruction.h>
+#include <tesseract/command_language/set_digital_instruction.h>
 #include <tesseract/command_language/utils.h>
 
 #include <tesseract/common/resource_locator.h>
@@ -160,6 +161,51 @@ TEST(OMPLTrajectory, PreservesDetourAndEndpoints)  // NOLINT
       EXPECT_EQ(getJointIds(wp), ids);
       EXPECT_EQ(getJointPosition(wp), path.row(i).transpose());
     }
+  }
+}
+
+TEST(OMPLTrajectory, ReusedNestedMove)  // NOLINT
+{
+  const std::vector<tesseract::common::JointId> ids{ "j1" };
+  const MoveInstruction a(JointWaypoint(ids, { 0 }), MoveInstructionType::FREESPACE);
+  const MoveInstruction b(JointWaypoint(ids, { 2 }), MoveInstructionType::FREESPACE);
+  const MoveInstruction c(JointWaypoint(ids, { 0.75 }), MoveInstructionType::FREESPACE);
+  CompositeInstruction leg;
+  leg.push_back(a);
+  leg.push_back(b);
+  leg.push_back(a);
+  leg.push_back(c);
+
+  for (bool nested : { false, true })
+  {
+    SCOPED_TRACE(nested);
+    CompositeInstruction output;
+    if (nested)
+      output.push_back(leg);
+    else
+      output = leg;
+
+    std::vector<std::size_t> cursor;
+    tesseract::common::TrajArray path(2, 1);
+    path << 0, 2;
+    ASSERT_TRUE(TrajectoryAccess::assignTrajectory(output, a.getUUID(), b.getUUID(), cursor, ids, path, false));
+    path << 2, 0;
+    ASSERT_TRUE(TrajectoryAccess::assignTrajectory(output, b.getUUID(), a.getUUID(), cursor, ids, path, false));
+    path.resize(4, 1);
+    path << 0, 0.25, 0.5, 0.75;
+    ASSERT_TRUE(TrajectoryAccess::assignTrajectory(output, a.getUUID(), c.getUUID(), cursor, ids, path, false));
+
+    const auto& result = nested ? output.front().as<CompositeInstruction>() : output;
+    std::vector<double> positions;
+    for (const auto& instruction : result)
+    {
+      const auto& wp = instruction.as<MoveInstructionPoly>().getWaypoint();
+      ASSERT_TRUE(wp.isStateWaypoint());
+      positions.push_back(getJointPosition(wp)[0]);
+    }
+    ASSERT_EQ(positions, (std::vector<double>{ 0, 2, 0, 0.25, 0.5, 0.75 }));
+    EXPECT_EQ(result[1].getUUID(), b.getUUID());
+    EXPECT_EQ(result[2].getUUID(), a.getUUID());
   }
 }
 
@@ -1132,6 +1178,25 @@ protected:
 
 void expectSeed() { EXPECT_EQ(ompl::RNG::getSeed(), SEED) << "Randomization seed does not match expected"; }
 }  // namespace
+
+TEST(OMPLTrajectory, RejectsNoMoves)  // NOLINT
+{
+  auto problem = createEITstarProblem(tesseract::collision::CollisionEvaluatorType::LVS_DISCRETE);
+  auto& program = problem.request.instructions;
+  ASSERT_NE(program.getFirstMoveInstruction(), nullptr);
+  const auto start = *program.getFirstMoveInstruction();
+  program.clear();
+  program.push_back(SetDigitalInstruction("output", 0, true));
+  ASSERT_TRUE(OMPLMotionPlanner::checkRequest(problem.request));
+
+  const OMPLMotionPlanner planner(OMPL_DEFAULT_NAMESPACE);
+  const auto response = planner.solve(problem.request);
+  EXPECT_FALSE(response.successful);
+  EXPECT_EQ(response.message, "Failed invalid input: no move instructions");
+
+  program.push_back(start);
+  EXPECT_TRUE(planner.solve(problem.request).successful);
+}
 
 TEST(OMPLEITstar, PlansPenetrationFreeWithDiscreteCollisionChecking)  // NOLINT
 {

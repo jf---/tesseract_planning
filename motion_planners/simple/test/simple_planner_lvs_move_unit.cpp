@@ -899,6 +899,32 @@ TEST_F(TesseractPlanningSimplePlannerLVSMoveProfileUnit, WithExplicitSeed_Interp
   EXPECT_TRUE(explicit_seed.isApprox(last_position, 1e-5));
 }
 
+TEST_F(TesseractPlanningSimplePlannerLVSMoveProfileUnit, SeededCartesianWristTravel)  // NOLINT
+{
+  const JointWaypoint start(joint_ids_, { 0, 0, 0, 0, 0, 0, -3 });
+  const JointWaypoint goal(joint_ids_, { 0, 0, 0, 0, 0, 0, 3 });
+  const auto group = env_->getJointGroup(manip_info_.manipulator);
+  const auto seeded = [&](const JointWaypoint& joint) {
+    CartesianWaypoint wp{ group->calcFwdKin(joint.getPosition()).at(manip_info_.tcp_frame) };
+    wp.setSeed({ joint_ids_, joint.getPosition() });
+    return wp;
+  };
+  const auto cart_start = seeded(start);
+  const auto cart_goal = seeded(goal);
+  const SimplePlannerLVSMoveProfile profile(10, 10, 1, 1);
+  const auto intervals = [&](const WaypointPoly& from, const WaypointPoly& to, MoveInstructionType type) {
+    const MoveInstruction prev(from, MoveInstructionType::FREESPACE);
+    return profile.generate(prev, prev, MoveInstruction(to, type), InstructionPoly{}, env_, manip_info_).size();
+  };
+
+  // A7 travels six radians in joint space, but the shortest tool rotation is less than one.
+  EXPECT_EQ(intervals(start, goal, MoveInstructionType::FREESPACE), 7U);
+  EXPECT_EQ(intervals(start, cart_goal, MoveInstructionType::LINEAR), 1U);
+  EXPECT_EQ(intervals(start, cart_goal, MoveInstructionType::FREESPACE), 7U);
+  EXPECT_EQ(intervals(cart_start, goal, MoveInstructionType::FREESPACE), 7U);
+  EXPECT_EQ(intervals(cart_start, cart_goal, MoveInstructionType::FREESPACE), 7U);
+}
+
 /**
  * @brief Main test runner
  *

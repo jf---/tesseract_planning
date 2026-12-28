@@ -740,21 +740,41 @@ long OMPLMotionPlanner::assignTrajectory(tesseract::command_language::CompositeI
                                          const tesseract::common::TrajArray& traj,
                                          const bool format_result_as_input)
 {
-  if (start_index < 0 || traj.rows() < 2)
+  if (start_index < 0)
     return -1;
+
+  std::vector<std::size_t> cursor{ static_cast<std::size_t>(start_index) };
+  if (!assignTrajectory(output, start_uuid, end_uuid, cursor, joint_ids, traj, format_result_as_input))
+    return -1;
+
+  return static_cast<long>(cursor.front());
+}
+
+bool OMPLMotionPlanner::assignTrajectory(tesseract::command_language::CompositeInstruction& output,
+                                         boost::uuids::uuid start_uuid,
+                                         boost::uuids::uuid end_uuid,
+                                         std::vector<std::size_t>& cursor,
+                                         const std::vector<tesseract::common::JointId>& joint_ids,
+                                         const tesseract::common::TrajArray& traj,
+                                         const bool format_result_as_input)
+{
+  if (traj.rows() < 2)
+    return false;
 
   // A segment can span sibling composites. Keep its moves until both endpoints are located,
   // then insert any extra states in the goal's own parent, before the goal.
   std::vector<tesseract::command_language::MoveInstructionPoly*> pending;
-  const auto assign = [&](auto&& self, tesseract::command_language::CompositeInstruction& parent, long& index) -> bool {
+  const auto assign =
+      [&](auto&& self, tesseract::command_language::CompositeInstruction& parent, std::size_t depth) -> bool {
     auto& ci = parent.getInstructions();
-    for (; index < static_cast<long>(ci.size()); ++index)
+    if (depth == cursor.size())
+      cursor.push_back(0);
+    for (; cursor[depth] < ci.size(); ++cursor[depth])
     {
-      auto it = ci.begin() + index;
+      auto it = ci.begin() + static_cast<long>(cursor[depth]);
       if (it->isCompositeInstruction())
       {
-        long child_index{ 0 };
-        if (self(self, it->as<tesseract::command_language::CompositeInstruction>(), child_index))
+        if (self(self, it->as<tesseract::command_language::CompositeInstruction>(), depth + 1))
           return true;
         continue;
       }
@@ -765,10 +785,10 @@ long OMPLMotionPlanner::assignTrajectory(tesseract::command_language::CompositeI
       if (pending.empty() && mi.getUUID() != start_uuid)
         continue;
 
-      if (mi.getUUID() == end_uuid)
+      if (!pending.empty() && mi.getUUID() == end_uuid)
       {
-        if (pending.empty() || pending.size() >= static_cast<std::size_t>(traj.rows()))
-          return false;
+        if (pending.size() >= static_cast<std::size_t>(traj.rows()))
+          break;
 
         Eigen::Index row{ 0 };
         for (auto* move : pending)
@@ -802,16 +822,17 @@ long OMPLMotionPlanner::assignTrajectory(tesseract::command_language::CompositeI
         if (!extra.empty())
           ci.insert(it, extra.begin(), extra.end());
 
-        index += static_cast<long>(extra.size());
+        cursor[depth] += extra.size();
         return true;
       }
 
       pending.push_back(&mi);
     }
+    cursor.pop_back();
     return false;
   };
 
-  return assign(assign, output, start_index) ? start_index : -1;
+  return assign(assign, output, 0);
 }
 
 PlannerResponse OMPLMotionPlanner::solve(const PlannerRequest& request) const
@@ -832,12 +853,18 @@ PlannerResponse OMPLMotionPlanner::solve(const PlannerRequest& request) const
     return response;
   }
 
+  // Flatten the input for planning
+  auto move_instructions = request.instructions.flatten(&tesseract::command_language::moveFilter);
+  if (move_instructions.empty())
+  {
+    response.successful = false;
+    response.message = std::string(ERROR_INVALID_INPUT) + "no move instructions";
+    return response;
+  }
+
   // Assume all the plan instructions have the same manipulator as the composite
   tesseract::common::ManipulatorInfo composite_mi = request.instructions.getManipulatorInfo();
   assert(!composite_mi.empty());
-
-  // Flatten the input for planning
-  auto move_instructions = request.instructions.flatten(&tesseract::command_language::moveFilter);
 
   // This is for replanning the same problem
   CachedSimpleSetups cached_simple_setups;
@@ -848,7 +875,7 @@ PlannerResponse OMPLMotionPlanner::solve(const PlannerRequest& request) const
 
   // Transform plan instructions into ompl problem
   unsigned num_output_states = 1;
-  long start_index{ 0 };
+  std::vector<std::size_t> cursor;
   std::size_t segment{ 1 };
   std::vector<std::string> termination_tokens;  // one per planned segment, in program order
   std::reference_wrapper<const tesseract::command_language::InstructionPoly> start_instruction =
@@ -918,14 +945,13 @@ PlannerResponse OMPLMotionPlanner::solve(const PlannerRequest& request) const
     }
 
     // Assign trajectory to results
-    start_index = assignTrajectory(response.results,
-                                   start_move_instruction.getUUID(),
-                                   end_move_instruction.getUUID(),
-                                   start_index,
-                                   joint_ids,
-                                   traj,
-                                   request.format_result_as_input);
-    if (start_index < 0)
+    if (!assignTrajectory(response.results,
+                          start_move_instruction.getUUID(),
+                          end_move_instruction.getUUID(),
+                          cursor,
+                          joint_ids,
+                          traj,
+                          request.format_result_as_input))
     {
       response.successful = false;
       response.message = std::string(ERROR_FAILED_TO_FIND_VALID_SOLUTION) +

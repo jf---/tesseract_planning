@@ -64,17 +64,40 @@ struct ProgramClock
   ProgramClock* parent;
   std::optional<double> origin;
   std::optional<double> previous;
+  // Inherited scopes share the unrounded local time of their clock.
+  ProgramClock* frame{ this };
 
   double start(double local, double elapsed)
   {
     if (!origin)
     {
+      // A zero starts a separate clock only if the enclosing clock has already started.
+      const bool inherit = parent != nullptr && (local != 0.0 || !parent->origin);
       const double inherited = parent == nullptr ? 0.0 : parent->start(local, elapsed);
       origin = local == 0.0 ? elapsed : inherited;
+      if (inherit)
+        frame = parent->frame;
     }
     return *origin;
   }
 };
+
+bool sameJointPose(const tesseract::common::JointState& previous, const WaypointPoly& waypoint)
+{
+  const auto& ids = previous.joint_ids;
+  const auto& next_ids = getJointIds(waypoint);
+  if (ids.empty() || previous.position.size() != static_cast<Eigen::Index>(ids.size()) ||
+      getJointPosition(waypoint).size() != previous.position.size() ||
+      !std::is_permutation(ids.begin(), ids.end(), next_ids.begin(), next_ids.end()))
+    return false;
+
+  std::set<std::string> names;
+  for (const auto& id : ids)
+    if (id.name().empty() || !names.insert(id.name()).second)
+      return false;
+
+  return previous.position == getJointPosition(ids, waypoint);
+}
 
 // Return the origin of the final state's clock so its enclosing program can
 // distinguish addition roundoff from a backwards step on one inherited clock.
@@ -129,20 +152,22 @@ std::optional<double> appendJointTrajectory(const CompositeInstruction& program,
         if (time < 0.0 || !std::isfinite(joint_state.time))
           throw std::runtime_error("toJointTrajectory: Invalid waypoint time");
 
-        if (joint_state.time < elapsed || (clock.previous && time < *clock.previous))
+        const auto& previous_time = clock.frame->previous;
+        const bool backwards = previous_time && time < *previous_time;
+        if (joint_state.time < elapsed || backwards)
         {
           const auto& previous = trajectory.back();
           const bool restart = resumed && last_origin && *last_origin > origin && elapsed > *last_origin;
-          const bool repeat = !resumed && clock.previous && time == *clock.previous;
-          if ((restart || repeat) && (!clock.previous || time >= *clock.previous) &&
-              std::nextafter(joint_state.time, elapsed) == elapsed && previous.joint_ids == joint_state.joint_ids &&
-              previous.position.size() == joint_state.position.size() && previous.position == joint_state.position)
+          const bool repeat = !resumed && last_origin && previous_time && time == *previous_time;
+          if (!backwards && (restart || repeat) && std::nextafter(joint_state.time, elapsed) == elapsed &&
+              sameJointPose(previous, pi.getWaypoint()))
           {
             joint_state.time = elapsed;
           }
           else if (normalize_resets)
           {
             // The explicit mutator also accepts unmarked local segments in a flat list.
+            clock.frame = &clock;
             clock.origin = elapsed;
             joint_state.time = elapsed + time;
             if (!std::isfinite(joint_state.time))
@@ -151,7 +176,7 @@ std::optional<double> appendJointTrajectory(const CompositeInstruction& program,
           else
             throw std::runtime_error("toJointTrajectory: Waypoint time moved backwards");
         }
-        clock.previous = time;
+        clock.frame->previous = time;
         last_origin = clock.origin;
         trajectory.push_back(joint_state);
       }
@@ -456,8 +481,8 @@ bool toDelimitedFile(const CompositeInstruction& composite_instructions, const s
   for (const auto& id : joint_ids)
   {
     const auto& name = id.name();
-    if (name.find(separator) != std::string::npos || name.find_first_of("\r\n") != std::string::npos)
-      throw std::runtime_error("toDelimitedFile: joint name contains a delimiter or line break");
+    if (name.find(separator) != std::string::npos || name.find_first_of("\"\r\n") != std::string::npos)
+      throw std::runtime_error("toDelimitedFile: joint name contains a delimiter, quote or line break");
     if (!name.empty() && !names.insert(name).second)
       throw std::runtime_error("toDelimitedFile: duplicate joint name");
   }

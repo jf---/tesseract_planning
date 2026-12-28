@@ -789,6 +789,18 @@ TEST_F(TimeOptimalTrajectoryGenerationUnit, repeatedLastWaypointAddsNoSegment)  
   ASSERT_TRUE(trajectory.isValid());
   EXPECT_EQ(trajectory.getDuration(), reference.getDuration());
 
+  // Repeating the goal must preserve even an incoming line shorter than the blend cutoff.
+  constexpr double d = 0x1p-21;
+  const Eigen::Vector2d start(0, 0);
+  const Eigen::Vector2d goal(d, 0);
+  const Path direct({ start, goal }, 0.1);
+  ASSERT_EQ(direct.getLength(), d);
+  const Path repeated_goal({ start, goal, goal }, 0.1);
+  EXPECT_EQ(repeated_goal.getLength(), direct.getLength());
+  EXPECT_TRUE(repeated_goal.getConfig(d) == goal);
+  EXPECT_EQ(repeated_goal.getMapping(), (std::vector<double>{ 0.0, d, d }));
+  EXPECT_EQ(repeated_goal.getSwitchingPoints(), direct.getSwitchingPoints());
+
   // A last waypoint a hair away from the one before still ends the path
   std::list<Eigen::VectorXd> hair = waypoints;
   hair.emplace_back(waypoints.back() + Eigen::Vector2d(1e-12, 0));

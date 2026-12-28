@@ -567,6 +567,8 @@ interpolateJointCartWaypoint(const KinematicGroupInstructionInfo& prev,
     double joint_dist = (j2_final - j1).norm();
     int state_steps = int(joint_dist / state_lvs_length) + 1;
     steps = std::max(steps, state_steps);
+    if (base.instruction.isFreespace())
+      steps = std::max(steps, int(jointRotationBound(*base.manip, j1, j2_final) / rotation_lvs_length) + 1);
 
     // Check min steps requirement
     steps = std::max(steps, min_steps);
@@ -646,6 +648,8 @@ interpolateCartJointWaypoint(const KinematicGroupInstructionInfo& prev,
     double joint_dist = (j2 - j1_final).norm();
     int state_steps = int(joint_dist / state_lvs_length) + 1;
     steps = std::max(steps, state_steps);
+    if (base.instruction.isFreespace())
+      steps = std::max(steps, int(jointRotationBound(*base.manip, j1_final, j2) / rotation_lvs_length) + 1);
 
     // Check min steps requirement
     steps = std::max(steps, min_steps);
@@ -746,6 +750,8 @@ interpolateCartCartWaypoint(const KinematicGroupInstructionInfo& prev,
     double joint_dist = (j2 - j1).norm();
     int state_steps = int(joint_dist / state_lvs_length) + 1;
     steps = std::max(steps, state_steps);
+    if (base.instruction.isFreespace())
+      steps = std::max(steps, int(jointRotationBound(*base.manip, j1, j2) / rotation_lvs_length) + 1);
 
     // Check min steps requirement
     steps = std::max(steps, min_steps);

@@ -445,13 +445,11 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
     {
       state_results.clear();
 
-      const auto& joint_positions0 =
-          getJointPosition(mi.at(iStep).get().as<tesseract::command_language::MoveInstructionPoly>().getWaypoint());
-      const auto& joint_positions1 =
-          getJointPosition(mi.at(iStep + 1).get().as<tesseract::command_language::MoveInstructionPoly>().getWaypoint());
-
-      // TODO: Should check joint names and make sure they are in the same order
-      double dist = (joint_positions1 - joint_positions0).norm();
+      const auto joint_positions0 = getJointPosition(
+          joint_ids, mi.at(iStep).get().as<tesseract::command_language::MoveInstructionPoly>().getWaypoint());
+      const auto joint_positions1 = getJointPosition(
+          joint_ids, mi.at(iStep + 1).get().as<tesseract::command_language::MoveInstructionPoly>().getWaypoint());
+      const double dist = (joint_positions1 - joint_positions0).norm();
       if (dist > config.longest_valid_segment_length)
       {
         auto cnt = static_cast<long>(std::ceil(dist / config.longest_valid_segment_length)) + 1;
@@ -539,13 +537,8 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
             continue;
         }
 
-        const auto joint_ids0 =
-            getJointIds(mi.at(iStep).get().as<tesseract::command_language::MoveInstructionPoly>().getWaypoint());
-        const auto joint_ids1 =
-            getJointIds(mi.at(iStep + 1).get().as<tesseract::command_language::MoveInstructionPoly>().getWaypoint());
-
-        state_solver.getLinkTransforms(link_transforms, joint_ids0, joint_positions0);
-        state_solver.getLinkTransforms(link_transforms1, joint_ids1, joint_positions1);
+        state_solver.getLinkTransforms(link_transforms, joint_ids, joint_positions0);
+        state_solver.getLinkTransforms(link_transforms1, joint_ids, joint_positions1);
 
         check_sweep(state_results);
         if (!state_results.empty())
@@ -772,11 +765,9 @@ contactCheckProgram(std::vector<tesseract::collision::ContactResultMap>& contact
       state_results.clear();
 
       const auto& wp0 = mi.at(iStep).get().as<tesseract::command_language::MoveInstructionPoly>().getWaypoint();
-      const std::vector<tesseract::common::JointId>& joint_ids = getJointIds(wp0);
-      const Eigen::VectorXd& p0 = getJointPosition(wp0);
-
       const auto& wp1 = mi.at(iStep + 1).get().as<tesseract::command_language::MoveInstructionPoly>().getWaypoint();
-      const Eigen::VectorXd& p1 = getJointPosition(wp1);
+      const auto p0 = getJointPosition(joint_ids, wp0);
+      const auto p1 = getJointPosition(joint_ids, wp1);
       const double dist = (p1 - p0).norm();
 
       if (dist > config.longest_valid_segment_length)

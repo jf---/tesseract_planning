@@ -222,6 +222,23 @@ TEST_P(DescartesCollisionThreadsTest, RejectUncoveredEdge)  // NOLINT
       EXPECT_NO_THROW(make_evaluator());
     }
   }
+
+  // Check NONE with and without a discrete manager, keeping the selected evaluator usable.
+  auto collision_env = env;
+  if (continuous)
+  {
+    auto srdf = std::make_shared<tesseract::srdf::SRDFModel>();
+    srdf->contact_managers_plugin_info = env->getContactManagersPluginInfo();
+    srdf->contact_managers_plugin_info.discrete_plugin_infos.clear();
+    collision_env = std::make_shared<tesseract::environment::Environment>();
+    ASSERT_TRUE(collision_env->init(*env->getSceneGraph(), srdf));
+    ASSERT_EQ(collision_env->getDiscreteContactManager(), nullptr);
+  }
+
+  config.check_program_mode = Mode::ALL;
+  EXPECT_NO_THROW(DescartesCollisionEdgeEvaluatorD(*collision_env, manip, {}, config));
+  config.type = CollisionEvaluatorType::NONE;
+  EXPECT_THROW(DescartesCollisionEdgeEvaluatorD(*collision_env, manip, {}, config), std::invalid_argument);
 }
 
 INSTANTIATE_TEST_SUITE_P(CollisionTypes,

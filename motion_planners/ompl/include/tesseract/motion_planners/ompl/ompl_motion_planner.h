@@ -146,6 +146,15 @@ public:
   std::unique_ptr<MotionPlanner> clone() const override;
 
 protected:
+  /** @brief Start with an empty cursor. On success it holds the goal index at each composite depth. */
+  static bool assignTrajectory(tesseract::command_language::CompositeInstruction& output,
+                               boost::uuids::uuid start_uuid,
+                               boost::uuids::uuid end_uuid,
+                               std::vector<std::size_t>& cursor,
+                               const std::vector<tesseract::common::JointId>& joint_ids,
+                               const tesseract::common::TrajArray& traj,
+                               bool format_result_as_input);
+
   /**
    * @brief This a utility function for assigning the trajectory to the results data structure
    * @param output The results data structure to update
@@ -155,7 +164,7 @@ protected:
    * @param joint_ids The joint IDs
    * @param traj The provided trajectory
    * @param format_result_as_input Indicate if the result should be formated as input
-   * @return Root index containing the goal for the next segment, or -1 if assignment failed
+   * @return Root index of the goal or -1 on failure. Use the cursor overload for successive segments.
    */
   static long assignTrajectory(tesseract::command_language::CompositeInstruction& output,
                                boost::uuids::uuid start_uuid,

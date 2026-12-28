@@ -57,6 +57,8 @@ DescartesCollisionEdgeEvaluator<FloatType>::DescartesCollisionEdgeEvaluator(
   using Mode = tesseract::collision::CollisionCheckProgramType;
   const auto type = collision_check_config_.type;
   const auto mode = collision_check_config_.check_program_mode;
+  if (type == Evaluator::NONE)
+    throw std::invalid_argument("Descartes cannot check an edge with collision evaluator NONE");
   // There is only one edge. Even an LVS check can reduce to a single interval.
   if ((type == Evaluator::CONTINUOUS || type == Evaluator::LVS_CONTINUOUS) && mode != Mode::ALL)
     throw std::invalid_argument("Descartes requires ALL to check the complete edge sweep");
