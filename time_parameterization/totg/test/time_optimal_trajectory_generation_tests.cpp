@@ -1310,6 +1310,72 @@ void expectTimedFromRestToRest(const CompositeInstruction& program)
 }
 }  // namespace
 
+TEST_F(TimeOptimalTrajectoryGenerationUnit, shortGoalKeepsItsPlaceAcrossIO)  // NOLINT
+{
+  for (double d : { 0.0005, 0.002 })
+  {
+    auto program = joint1Program({ 0, d });
+    program.push_back(SetDigitalInstruction("io", 0, true));
+    program.push_back(joint1Move(d));
+    const auto target = program[1].getUUID();
+    const auto signal = program[2].getUUID();
+
+    ASSERT_TRUE(computeWithOverrideProfile(program));
+    ASSERT_EQ(program.size(), 3U);
+    EXPECT_EQ(program[1].getUUID(), target);
+    EXPECT_EQ(program[2].getUUID(), signal);
+    EXPECT_EQ(joint1Positions(program), (std::vector<double>{ 0, d }));
+    expectTimedFromRestToRest(program);
+  }
+
+  auto free = joint1Program({ 0, 0.0005, 0.0005 });
+  const auto goal = free.back().getUUID();
+  ASSERT_TRUE(computeWithOverrideProfile(free));
+  ASSERT_EQ(free.size(), 2U);
+  EXPECT_EQ(free.back().getUUID(), goal);
+  expectTimedFromRestToRest(free);
+}
+
+TEST_F(TimeOptimalTrajectoryGenerationUnit, shortFirstStepRetainsAccelerationFromRest)  // NOLINT
+{
+  for (double d : { 0x1p-43, 0x1p-39 })
+  {
+    const Path path({ Eigen::Vector2d(0, 0), Eigen::Vector2d(d, 0), Eigen::Vector2d(1, 0) });
+    const Trajectory tr(path, Eigen::Vector2d::Constant(2), Eigen::Vector2d::Ones(), 1.0);
+    ASSERT_TRUE(tr.isValid());
+    const double half_time = 0.5 * std::sqrt(2.0 * d);
+    EXPECT_EQ(tr.getPathData(0.0).path_acc, 1.0);
+    EXPECT_EQ(tr.getTime(d / 4), half_time);
+    EXPECT_EQ(tr.getPathData(half_time).path_pos, d / 4);
+    EXPECT_GT(tr.getTime(d / 2), half_time);
+  }
+}
+
+TEST_F(TimeOptimalTrajectoryGenerationUnit, overflowingPathFailsWithoutChangingProgram)  // NOLINT
+{
+  auto program = joint1Program({ 0, 0, 1e200 });
+  program.setManipulatorInfo(manip_);
+  const auto before = program;
+  bool ok = true;
+  ASSERT_NO_THROW(ok = computeWithOverrideProfile(program));
+  ASSERT_FALSE(ok);
+  ASSERT_EQ(program.size(), before.size());
+  EXPECT_EQ(joint1Positions(program), joint1Positions(before));
+  for (std::size_t i = 0; i < before.size(); ++i)
+  {
+    EXPECT_EQ(program[i].getUUID(), before[i].getUUID());
+    const auto& wp = program[i].as<MoveInstructionPoly>().getWaypoint().as<StateWaypointPoly>();
+    const auto& original = before[i].as<MoveInstructionPoly>().getWaypoint().as<StateWaypointPoly>();
+    EXPECT_EQ(wp.getTime(), original.getTime());
+    EXPECT_TRUE(wp.getVelocity() == original.getVelocity());
+    EXPECT_TRUE(wp.getAcceleration() == original.getAcceleration());
+  }
+
+  auto valid = joint1Program({ 0, 0, 1 });
+  ASSERT_TRUE(computeWithOverrideProfile(valid));
+  expectTimedFromRestToRest(valid);
+}
+
 TEST_F(TimeOptimalTrajectoryGenerationUnit, straightSplitKinematics)  // NOLINT
 {
   // A 3-4-5 line. The first joint limits path acceleration to 5. All times are binary fractions.

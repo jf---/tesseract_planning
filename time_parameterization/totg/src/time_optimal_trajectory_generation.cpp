@@ -40,6 +40,7 @@
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <Eigen/Geometry>
@@ -310,9 +311,14 @@ bool TimeOptimalTrajectoryGeneration::compute(tesseract::command_language::Compo
     }
     else if ((goal.array() != points.front().array()).any())
     {
-      // Every waypoint is within min_angle_change of the start, but the motion still ends somewhere else
+      // Keep the first arrival at this exact goal if using the last would advance an I/O instruction.
+      std::size_t first_goal = 1;
+      while (first_goal < last && trajectory.getPosition(static_cast<Eigen::Index>(first_goal)) != goal)
+        ++first_goal;
+      const bool blocked =
+          first_goal < last && hasInstructionsBetween(composite_instruction, flattened, first_goal, last);
       points.push_back(goal);
-      kept.push_back(last);
+      kept.push_back(blocked ? first_goal : last);
     }
   }
 
@@ -345,9 +351,18 @@ bool TimeOptimalTrajectoryGeneration::compute(tesseract::command_language::Compo
   Eigen::VectorXd max_acceleration_dummy_appended(num_joints + 1);
   max_acceleration_dummy_appended << max_acceleration, std::numeric_limits<double>::max();
 
-  // Now actually call the algorithm
-  totg::Path path(new_points, ci_profile->path_tolerance);
-  totg::Trajectory parameterized(path, max_velocity_dummy_appended, max_acceleration_dummy_appended, 0.001);
+  std::optional<totg::Path> path;
+  try
+  {
+    path.emplace(new_points, ci_profile->path_tolerance);
+  }
+  catch (const std::invalid_argument& e)
+  {
+    TESSERACT_LOG_ERROR("Unable to construct TOTG path: {}", e.what());
+    return false;
+  }
+
+  totg::Trajectory parameterized(*path, max_velocity_dummy_appended, max_acceleration_dummy_appended, 0.001);
   if (!parameterized.isValid())
   {
     TESSERACT_LOG_ERROR("Unable to parameterize trajectory.");
@@ -781,7 +796,8 @@ Trajectory::Trajectory(const Path& path,
       const double step_duration =
           (it->path_pos_ - previous->path_pos_) / ((it->path_vel_ + previous->path_vel_) / 2.0);
       it->time_ = previous->time_ + step_duration;
-      if (step_duration > min_step_duration)
+      // From rest the velocity difference is exact, even if the whole first segment is a single short step.
+      if (step_duration > min_step_duration || (step_duration > 0.0 && previous->path_vel_ == 0.0))
         it->path_acc_ = (it->path_vel_ - previous->path_vel_) / step_duration;
       else
         short_steps.push_back(it);

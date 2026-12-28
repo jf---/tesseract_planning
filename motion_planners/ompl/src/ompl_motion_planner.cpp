@@ -567,6 +567,11 @@ OMPLTerminationReason terminationReasonFromString(const std::string& token)
 
 namespace
 {
+bool isSegmentGoal(const tesseract::command_language::WaypointPoly& waypoint)
+{
+  return !waypoint.isJointWaypoint() || waypoint.as<tesseract::command_language::JointWaypointPoly>().isConstrained();
+}
+
 ParallelPlanResult parallelPlan(ompl::geometric::SimpleSetup& simple_setup,
                                 const OMPLSolverConfig& solver_config,
                                 const unsigned num_output_states)
@@ -785,7 +790,7 @@ bool OMPLMotionPlanner::assignTrajectory(tesseract::command_language::CompositeI
       if (pending.empty() && mi.getUUID() != start_uuid)
         continue;
 
-      if (!pending.empty() && mi.getUUID() == end_uuid)
+      if (!pending.empty() && mi.getUUID() == end_uuid && isSegmentGoal(mi.getWaypoint()))
       {
         if (pending.size() >= static_cast<std::size_t>(traj.rows()))
           break;
@@ -886,8 +891,7 @@ PlannerResponse OMPLMotionPlanner::solve(const PlannerRequest& request) const
 
     std::reference_wrapper<const tesseract::command_language::InstructionPoly> end_instruction = move_instructions[i];
     const auto& end_move_instruction = end_instruction.get().as<tesseract::command_language::MoveInstructionPoly>();
-    const auto& waypoint = end_move_instruction.getWaypoint();
-    if (waypoint.isJointWaypoint() && !waypoint.as<tesseract::command_language::JointWaypointPoly>().isConstrained())
+    if (!isSegmentGoal(end_move_instruction.getWaypoint()))
       continue;
 
     // Get Plan Profile

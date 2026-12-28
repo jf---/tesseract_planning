@@ -209,6 +209,59 @@ TEST(OMPLTrajectory, ReusedNestedMove)  // NOLINT
   }
 }
 
+namespace
+{
+void checkNestedUnconstrainedMove(bool reuse_goal_uuid)
+{
+  const std::vector<tesseract::common::JointId> ids{ "j1", "j2" };
+  const MoveInstruction a(JointWaypoint(ids, { -2, 0 }), MoveInstructionType::FREESPACE);
+  const MoveInstruction b(JointWaypoint(ids, { 0, 0 }), MoveInstructionType::FREESPACE);
+  const MoveInstruction c(JointWaypoint(ids, { 2, 0 }), MoveInstructionType::FREESPACE);
+  MoveInstruction seed(JointWaypoint(ids, { -1, -1 }, false), MoveInstructionType::FREESPACE);
+  if (reuse_goal_uuid)
+    seed.setUUID(b.getUUID());
+
+  CompositeInstruction nested;
+  nested.push_back(seed);
+  for (bool as_input : { true, false })
+  {
+    SCOPED_TRACE(as_input);
+    CompositeInstruction output;
+    output.push_back(a);
+    output.push_back(nested);
+    output.push_back(b);
+    output.push_back(c);
+
+    std::vector<std::size_t> cursor;
+    tesseract::common::TrajArray path(3, 2);
+    path << -2, 0, -1, 0, 0, 0;
+    ASSERT_TRUE(TrajectoryAccess::assignTrajectory(output, a.getUUID(), b.getUUID(), cursor, ids, path, as_input));
+    EXPECT_EQ(cursor, (std::vector<std::size_t>{ 2 }));
+    const auto& leg = output[1].as<CompositeInstruction>();
+    EXPECT_EQ(leg.size(), 1U);
+    EXPECT_EQ(getJointPosition(leg.at(0).as<MoveInstructionPoly>().getWaypoint()), path.row(1).transpose());
+
+    path << 0, 0, 1, 1, 2, 0;
+    ASSERT_TRUE(TrajectoryAccess::assignTrajectory(output, b.getUUID(), c.getUUID(), cursor, ids, path, as_input));
+    EXPECT_EQ(cursor, (std::vector<std::size_t>{ 4 }));
+    EXPECT_EQ(output.size(), 5U);
+    EXPECT_EQ(getJointPosition(output.at(2).as<MoveInstructionPoly>().getWaypoint()), path.row(0).transpose());
+    EXPECT_EQ(output.at(3).getParentUUID(), c.getUUID());
+    EXPECT_EQ(getJointPosition(output.at(3).as<MoveInstructionPoly>().getWaypoint()), path.row(1).transpose());
+  }
+}
+}  // namespace
+
+TEST(OMPLTrajectory, NestedUnconstrainedCopyOfGoal)  // NOLINT
+{
+  checkNestedUnconstrainedMove(true);
+}
+
+TEST(OMPLTrajectory, NestedUnconstrainedDistinctUUID)  // NOLINT
+{
+  checkNestedUnconstrainedMove(false);
+}
+
 TEST(OMPLTrajectory, RejectsMissingEndpoint)  // NOLINT
 {
   const std::vector<tesseract::common::JointId> ids{ "j1" };
